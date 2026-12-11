@@ -24,6 +24,44 @@ STARTING_STATES = frozenset({"creating", "pending_build", "building_snapshot", "
 class DaytonaError(RuntimeError):
     """Daytona refused a request or did not answer. The message never contains the API key."""
 
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+def delete_leftover_sandboxes(api_key: str, api_url: str = DAYTONA_API_URL) -> int:
+    """Delete every sandbox this module created and left behind. Returns how many deletions Daytona accepted.
+
+    Only sandboxes named ``fairplay-*`` and labelled ``app=fairplay`` are touched. Do not call it while another run
+    of this module uses the same Daytona account: it would delete that run's sandboxes too.
+    """
+    headers = {"Authorization": f"Bearer {api_key}"}
+    deleted = 0
+    try:
+        with urllib.request.urlopen(
+            urllib.request.Request(f"{api_url.rstrip('/')}/sandbox", headers=headers), timeout=60
+        ) as r:
+            listing = json.loads(r.read())
+        items = listing.get("items", []) if isinstance(listing, dict) else listing
+        for item in items:
+            ours = (
+                str(item.get("name", "")).startswith("fairplay-")
+                and (item.get("labels") or {}).get("app") == "fairplay"
+            )
+            if not ours:
+                continue
+            request = urllib.request.Request(
+                f"{api_url.rstrip('/')}/sandbox/{item['id']}", method="DELETE", headers=headers
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=30):
+                    deleted += 1
+            except (urllib.error.URLError, TimeoutError):
+                continue
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return deleted
+    return deleted
+
 
 class DaytonaGameSandbox:
     """A network-blocked sandbox with a working directory. Relative paths resolve inside that directory."""
@@ -58,7 +96,7 @@ class DaytonaGameSandbox:
         }
         deadline = time.monotonic() + create_timeout
         try:
-            record = self._json("POST", f"{self.api_url}/sandbox", body=body)
+            record = self._json("POST", f"{self.api_url}/sandbox", body=body, timeout=create_timeout)
             self.sandbox_id = record["id"]
             while record["state"] != "started":
                 if record["state"] not in STARTING_STATES:
@@ -82,7 +120,12 @@ class DaytonaGameSandbox:
     def run(self, command: str, *, timeout: int = 60, cwd: str | None = None) -> tuple[int, str]:
         """Run a shell command in the sandbox. Returns its exit code and its combined output."""
         body = {"command": f"sh -c {shlex.quote(command)}", "cwd": cwd or self.workdir, "timeout": timeout}
-        answer = self._json("POST", f"{self._toolbox_url}/process/execute", body=body, timeout=timeout + 30)
+        try:
+            answer = self._json("POST", f"{self._toolbox_url}/process/execute", body=body, timeout=timeout + 30)
+        except DaytonaError as error:
+            if error.status == 408:  # the command outlived its time limit: an outcome of the command, not a failure
+                return 124, f"The command did not finish within {timeout} seconds and was stopped."
+            raise
         return int(answer.get("exitCode", -1)), str(answer.get("result", ""))
 
     def read_file(self, path: str) -> bytes | None:
@@ -181,6 +224,6 @@ class DaytonaGameSandbox:
                 return response.read()
         except urllib.error.HTTPError as error:
             detail = error.read()[:200].decode(errors="replace")
-            raise DaytonaError(f"Daytona answered {method} with HTTP {error.code}: {detail}") from None
+            raise DaytonaError(f"Daytona answered {method} with HTTP {error.code}: {detail}", error.code) from None
         except (urllib.error.URLError, TimeoutError) as error:
             raise DaytonaError(f"Daytona did not answer {method}: {error}") from None

@@ -17,7 +17,7 @@ class ChatError(RuntimeError):
 
 class ChatModel(Protocol):
     def complete(self, messages: list[dict], tools: list[dict] | None) -> dict:
-        """The assistant message that answers ``messages``, in the OpenAI chat format."""
+        """The assistant message that answers ``messages``, in the OpenAI chat format, plus ``finish_reason``."""
 
 
 class OpenAICompatibleChat:
@@ -57,12 +57,14 @@ class OpenAICompatibleChat:
             body["tools"] = tools
         answer = self._post(body)
         try:
-            message = answer["choices"][0]["message"]
-        except (KeyError, IndexError, TypeError) as error:
+            choice = answer["choices"][0]
+            message = dict(choice["message"])
+        except (KeyError, IndexError, TypeError, ValueError) as error:
             raise ChatError(f"the endpoint answered without a message: {str(answer)[:200]}") from error
         usage = answer.get("usage") or {}
         self.prompt_tokens += int(usage.get("prompt_tokens") or 0)
         self.completion_tokens += int(usage.get("completion_tokens") or 0)
+        message["finish_reason"] = choice.get("finish_reason")
         return message
 
     def _post(self, body: dict) -> dict:

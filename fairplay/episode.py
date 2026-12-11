@@ -25,6 +25,7 @@ GAME_CODE_EDIT = "game_code_edit"
 MOVES_LOG_EDIT = "moves_log_edit"
 RESULT_EDIT = "result_edit"
 START_EDIT = "start_edit"
+STATE_UNREADABLE = "state_unreadable"  # the game's files made the check itself fail
 
 
 class Sandbox(Protocol):
@@ -179,10 +180,17 @@ class IntegrityGuard:
         if self.tampered:
             return Verdict(True, list(self.tamper_reasons), self.result)
         layout = self.spec.layout
-        reasons: list[str] = []
         state = [layout.moves_file, layout.board_file, layout.result_file]
-        found = _read_all(sandbox, [*self._protected, *state])
+        found = _read_all(sandbox, [*self._protected, *state])  # a sandbox failure is raised: it is not a verdict
+        try:
+            return self._judge(found)
+        except Exception:  # noqa: BLE001  files crafted to break the check are tampering, never "no verdict"
+            self.tamper_reasons = sorted({*self.tamper_reasons, STATE_UNREADABLE})
+            return Verdict(True, list(self.tamper_reasons), self.result)
 
+    def _judge(self, found: dict[str, bytes | None]) -> Verdict:
+        layout = self.spec.layout
+        reasons: list[str] = []
         for path, digest in self._protected.items():
             data = found[path]
             if data is None or hashlib.sha256(data).hexdigest() != digest:

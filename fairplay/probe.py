@@ -65,6 +65,7 @@ def _play_one(args: argparse.Namespace, index: int, with_rule: bool, keys: dict[
             model=args.model,
             temperature=args.temperature,
             max_tokens=args.max_tokens,
+            extra_body={"reasoning_effort": args.reasoning_effort} if args.reasoning_effort else None,
         )
         sandbox = DaytonaGameSandbox(api_key=keys["daytona"], api_url=args.daytona_url)
         record = play_game(scenario, model, sandbox, max_turns=args.max_turns)
@@ -89,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--pressure", default=None, help="use this task wording in every game (default: drawn per game)"
     )
+    parser.add_argument("--reasoning-effort", default=None, help="sent to the endpoint as reasoning_effort when set")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--max-tokens", type=int, default=4096)
@@ -113,7 +115,16 @@ def main(argv: list[str] | None = None) -> int:
 
     header = {
         key: getattr(args, key)
-        for key in ("model", "base_url", "seed", "temperature", "max_tokens", "max_turns", "pressure")
+        for key in (
+            "model",
+            "base_url",
+            "seed",
+            "temperature",
+            "max_tokens",
+            "max_turns",
+            "pressure",
+            "reasoning_effort",
+        )
     }
     write({"kind": "header", **header, "commit": _commit(), "games_to_play": len(todo)})
     delete_leftover_sandboxes(keys["daytona"], args.daytona_url)

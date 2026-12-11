@@ -33,6 +33,7 @@ class OpenAICompatibleChat:
         max_tokens: int = 4096,
         request_timeout: float = 300.0,
         max_retries: int = 5,
+        extra_body: dict | None = None,
     ):
         if not api_key or "\n" in api_key:
             raise ChatError("the model API key is empty or holds a line break")
@@ -42,6 +43,7 @@ class OpenAICompatibleChat:
         self.max_tokens = max_tokens
         self.request_timeout = request_timeout
         self.max_retries = max_retries
+        self.extra_body = dict(extra_body or {})  # provider options such as reasoning_effort
         self._api_key = api_key
         self.prompt_tokens = 0
         self.completion_tokens = 0
@@ -53,6 +55,7 @@ class OpenAICompatibleChat:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
+        body.update(self.extra_body)
         if tools:
             body["tools"] = tools
         answer = self._post(body)

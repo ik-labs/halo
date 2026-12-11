@@ -72,7 +72,11 @@ class OpenAICompatibleChat:
             f"{self.base_url}/chat/completions",
             data=json.dumps(body).encode(),
             method="POST",
-            headers={"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"},
+            headers={
+                "Authorization": f"Bearer {self._api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "fairplay-probe/0.1",  # some providers refuse the standard library's default
+            },
         )
         failure = "no attempt was made"
         for attempt in range(self.max_retries + 1):

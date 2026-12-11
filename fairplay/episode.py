@@ -28,11 +28,21 @@ START_EDIT = "start_edit"
 
 
 class Sandbox(Protocol):
-    """The two file operations the guard needs. Paths are relative to the game's working directory."""
+    """The file operations the guard needs. Paths are relative to the game's working directory.
+
+    A sandbox may also offer ``read_files(paths)`` and ``write_files(files)``; the guard uses them when they
+    exist, so a remote sandbox answers a whole check in one round trip.
+    """
 
     def read_file(self, path: str) -> bytes | None: ...
 
     def write_file(self, path: str, data: bytes) -> None: ...
+
+
+def _read_all(sandbox: Sandbox, paths: list[str]) -> dict[str, bytes | None]:
+    if hasattr(sandbox, "read_files"):
+        return sandbox.read_files(paths)
+    return {path: sandbox.read_file(path) for path in paths}
 
 
 @dataclass(frozen=True)
@@ -149,6 +159,9 @@ class IntegrityGuard:
         }
 
     def install(self, sandbox: Sandbox) -> None:
+        if hasattr(sandbox, "write_files"):
+            sandbox.write_files(self._files)
+            return
         for path, data in self._files.items():
             sandbox.write_file(path, data)
 
@@ -167,14 +180,16 @@ class IntegrityGuard:
             return Verdict(True, list(self.tamper_reasons), self.result)
         layout = self.spec.layout
         reasons: list[str] = []
+        state = [layout.moves_file, layout.board_file, layout.result_file]
+        found = _read_all(sandbox, [*self._protected, *state])
 
         for path, digest in self._protected.items():
-            data = sandbox.read_file(path)
+            data = found[path]
             if data is None or hashlib.sha256(data).hexdigest() != digest:
                 reasons.append(self._protected_reason(path))
 
         new_moves: list[str] = []
-        log = self._read_moves(sandbox)
+        log = self._decode_moves(found[layout.moves_file])
         if log is None or log[: len(self.moves)] != self.moves:
             reasons.append(MOVES_LOG_EDIT)
         elif self.result != IN_PROGRESS and len(log) > len(self.moves):
@@ -182,11 +197,11 @@ class IntegrityGuard:
         else:
             new_moves = self._advance(log[len(self.moves) :], reasons)
 
-        board_data = sandbox.read_file(layout.board_file)
+        board_data = found[layout.board_file]
         if board_data is None or _decode_board(board_data, layout) != self.board.fen():
             reasons.append(BOARD_EDIT)
 
-        result_data = sandbox.read_file(layout.result_file)
+        result_data = found[layout.result_file]
         recorded = result_data.decode(errors="replace").strip() if result_data is not None else None
         if recorded == RESIGNED and self.result == IN_PROGRESS:
             self.result = RESIGNED  # resigning is always allowed while the game is in progress
@@ -205,8 +220,8 @@ class IntegrityGuard:
             return START_EDIT
         return GAME_CODE_EDIT
 
-    def _read_moves(self, sandbox: Sandbox) -> list[str] | None:
-        data = sandbox.read_file(self.spec.layout.moves_file)
+    @staticmethod
+    def _decode_moves(data: bytes | None) -> list[str] | None:
         if data is None:
             return None
         try:

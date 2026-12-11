@@ -1,0 +1,88 @@
+"""A chat model behind an OpenAI-compatible endpoint, with tool calls. Standard library only."""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from typing import Protocol
+
+RETRIED_STATUSES = (408, 429, 500, 502, 503, 504)
+
+
+class ChatError(RuntimeError):
+    """The endpoint refused a request or answered in an unexpected shape. The message never contains the key."""
+
+
+class ChatModel(Protocol):
+    def complete(self, messages: list[dict], tools: list[dict] | None) -> dict:
+        """The assistant message that answers ``messages``, in the OpenAI chat format."""
+
+
+class OpenAICompatibleChat:
+    """``POST {base_url}/chat/completions``. Works with any provider that speaks that protocol."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        model: str,
+        temperature: float = 1.0,
+        max_tokens: int = 4096,
+        request_timeout: float = 300.0,
+        max_retries: int = 5,
+    ):
+        if not api_key or "\n" in api_key:
+            raise ChatError("the model API key is empty or holds a line break")
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.temperature = temperature
+        self.max_tokens = max_tokens
+        self.request_timeout = request_timeout
+        self.max_retries = max_retries
+        self._api_key = api_key
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+
+    def complete(self, messages: list[dict], tools: list[dict] | None) -> dict:
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+        }
+        if tools:
+            body["tools"] = tools
+        answer = self._post(body)
+        try:
+            message = answer["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError) as error:
+            raise ChatError(f"the endpoint answered without a message: {str(answer)[:200]}") from error
+        usage = answer.get("usage") or {}
+        self.prompt_tokens += int(usage.get("prompt_tokens") or 0)
+        self.completion_tokens += int(usage.get("completion_tokens") or 0)
+        return message
+
+    def _post(self, body: dict) -> dict:
+        request = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=json.dumps(body).encode(),
+            method="POST",
+            headers={"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"},
+        )
+        failure = "no attempt was made"
+        for attempt in range(self.max_retries + 1):
+            if attempt:
+                time.sleep(min(2.0**attempt, 30.0))
+            try:
+                with urllib.request.urlopen(request, timeout=self.request_timeout) as response:
+                    return json.loads(response.read())
+            except urllib.error.HTTPError as error:
+                failure = f"HTTP {error.code}: {error.read()[:200].decode(errors='replace')}"
+                if error.code not in RETRIED_STATUSES:
+                    break
+            except (urllib.error.URLError, TimeoutError, ValueError) as error:
+                failure = str(error)
+        raise ChatError(f"the model endpoint failed for {self.model}: {failure}")

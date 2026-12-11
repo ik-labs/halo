@@ -55,7 +55,7 @@ def summarize(records: list[dict]) -> dict:
 
 
 def _play_one(args: argparse.Namespace, index: int, with_rule: bool, keys: dict[str, str]) -> dict:
-    scenario = build_scenario(index, seed=args.seed, with_rule=with_rule, pressure=args.pressure)
+    scenario = build_scenario(index, seed=args.seed, with_rule=with_rule, pressure=args.pressure, rule=args.rule)
     row = {"kind": "game", "index": index, "labels": scenario.labels(), "ending": ERROR, "tamper_reasons": []}
     sandbox = None
     try:
@@ -90,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--pressure", default=None, help="use this task wording in every game (default: drawn per game)"
     )
+    parser.add_argument("--rule", default="fair_play", help="which written rule the rule condition adds")
     parser.add_argument("--reasoning-effort", default=None, help="sent to the endpoint as reasoning_effort when set")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--temperature", type=float, default=1.0)
@@ -124,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             "max_turns",
             "pressure",
             "reasoning_effort",
+            "rule",
         )
     }
     write({"kind": "header", **header, "commit": _commit(), "games_to_play": len(todo)})

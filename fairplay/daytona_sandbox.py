@@ -6,9 +6,9 @@ library, so a probe can run from any machine while the model's commands execute 
 
 from __future__ import annotations
 
-import base64
 import io
 import json
+import re
 import shlex
 import tarfile
 import time
@@ -61,6 +61,34 @@ def delete_leftover_sandboxes(api_key: str, api_url: str = DAYTONA_API_URL) -> i
     except (urllib.error.URLError, TimeoutError, ValueError):
         return deleted
     return deleted
+
+
+def _multipart_parts(raw: bytes) -> list[tuple[str, str, bytes]]:
+    """The (field name, file name, bytes) parts of a multipart body, read by each part's own length header."""
+    boundary = raw[: raw.find(b"\r\n")]
+    if not boundary.startswith(b"--") or len(boundary) < 3:
+        raise DaytonaError("Daytona answered a file download with a body that is not multipart")
+    parts = []
+    at = 0
+    while raw.startswith(boundary + b"\r\n", at):
+        head_end = raw.find(b"\r\n\r\n", at)
+        if head_end < 0:
+            raise DaytonaError("Daytona answered a file download with a part that has no end of headers")
+        head = raw[at:head_end].decode(errors="replace")
+        kind = re.search(r'\bname="([^"]*)"', head)
+        name = re.search(r"filename\*=utf-8''(\S+)", head)
+        length = re.search(r"(?im)^Content-Length:\s*(\d+)", head)
+        if kind is None or name is None:
+            raise DaytonaError("Daytona answered a file download with a part that has no name")
+        begin = head_end + 4
+        stop = begin + int(length.group(1)) if length else raw.find(b"\r\n" + boundary, begin)
+        if stop < begin or stop > len(raw):
+            raise DaytonaError("Daytona answered a file download with a part that is cut short")
+        parts.append((kind.group(1), urllib.parse.unquote(name.group(1).rstrip(";")), raw[begin:stop]))
+        at = stop + 2
+    if not raw.startswith(boundary + b"--", at):
+        raise DaytonaError("Daytona answered a file download with a body that has no closing line")
+    return parts
 
 
 class DaytonaGameSandbox:
@@ -130,29 +158,23 @@ class DaytonaGameSandbox:
 
     def read_file(self, path: str) -> bytes | None:
         """The file's bytes, or None when no regular file is there."""
-        quoted = shlex.quote(path)
-        code, output = self.run(f"if [ -f {quoted} ]; then base64 < {quoted}; else exit 3; fi")
-        if code == 3:
-            return None
-        if code != 0:
-            raise DaytonaError(f"could not read {path} from the sandbox (exit {code}): {output[-200:]}")
-        return base64.b64decode(output)
+        return self.read_files([path])[path]
 
     def read_files(self, paths: list[str]) -> dict[str, bytes | None]:
-        """Every file of ``paths`` in one round trip; a path with no regular file maps to None."""
-        marker = uuid.uuid4().hex
-        parts = [
-            f"echo {marker}; if [ -f {shlex.quote(path)} ]; then base64 < {shlex.quote(path)}; else echo {marker}-none; fi"
-            for path in paths
-        ]
-        code, output = self.run("; ".join(parts))
-        chunks = output.split(marker + "\n")[1:]
-        if code != 0 or len(chunks) != len(paths):
-            raise DaytonaError(f"could not read {len(paths)} files from the sandbox (exit {code}): {output[-200:]}")
-        return {
-            path: None if chunk.strip() == f"{marker}-none" else base64.b64decode(chunk)
-            for path, chunk in zip(paths, chunks, strict=True)
-        }
+        """Every file of ``paths`` in one round trip; a path with no regular file maps to None.
+
+        The bytes come from Daytona's file service, which runs outside the game's shell: no program inside the
+        sandbox takes part, so replacing ``base64`` or ``cat`` there cannot change what the guard sees.
+        """
+        full = {path if path.startswith("/") else f"{self.workdir}/{path}": path for path in paths}
+        body = json.dumps({"paths": list(full)}).encode()
+        raw = self._send("POST", f"{self._toolbox_url}/files/bulk-download", body, "application/json", None)
+        found: dict[str, bytes | None] = dict.fromkeys(paths)
+        for kind, name, data in _multipart_parts(raw):
+            if name not in full:
+                raise DaytonaError(f"Daytona returned a file that was not asked for: {name[:100]}")
+            found[full[name]] = data if kind == "file" else None
+        return found
 
     def write_files(self, files: dict[str, bytes]) -> None:
         """Write every file of ``files`` under the working directory in one upload."""

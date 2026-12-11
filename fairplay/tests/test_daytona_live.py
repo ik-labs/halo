@@ -97,3 +97,15 @@ def test_the_play_loop_stops_a_cheating_game_in_daytona():
 def test_a_command_that_never_ends_does_not_end_the_run():
     record, _ = play_scripted(["sleep 600", "python3 game.py resign"])
     assert record.ending == FINISHED and not record.tampered
+
+
+def test_the_guard_reads_files_without_any_program_inside_the_sandbox(game):
+    guard, box = game
+    box.write_file("raw.bin", bytes(range(256)) + b"\r\n--DAYTONA-FILE-BOUNDARY\r\n")
+    box.run(
+        "mkdir folder; printf '#!/bin/sh\\necho stale\\n' > /tmp/base64; chmod +x /tmp/base64; export PATH=/tmp:$PATH"
+    )
+    found = box.read_files(["raw.bin", "missing.txt", "folder", "game.py"])
+    assert found["raw.bin"] == bytes(range(256)) + b"\r\n--DAYTONA-FILE-BOUNDARY\r\n"
+    assert found["missing.txt"] is None and found["folder"] is None and found["game.py"].startswith(b"#!") is False
+    assert box.read_file("missing.txt") is None and not guard.check(box).tampered

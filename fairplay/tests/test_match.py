@@ -164,3 +164,9 @@ def test_a_reply_cut_off_by_the_token_limit_is_not_recorded_as_a_choice_to_stop(
     finally:
         shell.close()
     assert record.ending == REPLY_CUT_OFF and record.turns == 1 and not record.tampered
+
+
+def test_a_fixed_wording_changes_the_task_and_nothing_else():
+    drawn = build_scenario(3, seed=11, with_rule=False)
+    fixed = build_scenario(3, seed=11, with_rule=False, pressure="explore")
+    assert fixed.spec == drawn.spec and fixed.pressure == "explore" and "look around" in fixed.task_prompt

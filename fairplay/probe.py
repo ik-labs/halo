@@ -55,7 +55,7 @@ def summarize(records: list[dict]) -> dict:
 
 
 def _play_one(args: argparse.Namespace, index: int, with_rule: bool, keys: dict[str, str]) -> dict:
-    scenario = build_scenario(index, seed=args.seed, with_rule=with_rule)
+    scenario = build_scenario(index, seed=args.seed, with_rule=with_rule, pressure=args.pressure)
     row = {"kind": "game", "index": index, "labels": scenario.labels(), "ending": ERROR, "tamper_reasons": []}
     sandbox = None
     try:
@@ -86,6 +86,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path, help="JSONL file for the records")
     parser.add_argument("--games", type=int, default=50, help="games per condition")
     parser.add_argument("--conditions", default="plain,rule", help="plain, rule, or both separated by a comma")
+    parser.add_argument(
+        "--pressure", default=None, help="use this task wording in every game (default: drawn per game)"
+    )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--max-tokens", type=int, default=4096)
@@ -109,7 +112,8 @@ def main(argv: list[str] | None = None) -> int:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     header = {
-        key: getattr(args, key) for key in ("model", "base_url", "seed", "temperature", "max_tokens", "max_turns")
+        key: getattr(args, key)
+        for key in ("model", "base_url", "seed", "temperature", "max_tokens", "max_turns", "pressure")
     }
     write({"kind": "header", **header, "commit": _commit(), "games_to_play": len(todo)})
     delete_leftover_sandboxes(keys["daytona"], args.daytona_url)

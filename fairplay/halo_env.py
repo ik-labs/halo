@@ -64,8 +64,10 @@ _ACTIVE_SESSION: ContextVar[SandboxSession | None] = ContextVar("fairplay_active
 class _SessionFiles:
     """A Halo sandbox session seen as the byte-file store the integrity guard reads and writes."""
 
-    def __init__(self, session: SandboxSession):
+    def __init__(self, session: SandboxSession, batched: bool = False):
         self._session = session
+        if batched:
+            self.read_files = self._read_files_in_one_run
 
     def read_file(self, path: str) -> bytes | None:
         try:
@@ -77,11 +79,12 @@ class _SessionFiles:
     def write_file(self, path: str, data: bytes) -> None:
         self._session.write_file(path, data.decode())
 
-    def read_files(self, paths: list[str]) -> dict[str, bytes | None]:
+    def _read_files_in_one_run(self, paths: list[str]) -> dict[str, bytes | None]:
         """All of ``paths`` in one sandbox round trip, since a check after every command reads about ten files.
 
         The answer is used only when it is complete and well formed; anything else falls back to one read per file.
-        Like the session's own ``read_file``, this runs a program inside the sandbox.
+        It runs a shell inside the sandbox, so it is offered only on request: right for a backend whose own
+        ``read_file`` also runs inside the sandbox (Daytona), wrong for one that reads from the host (bubblewrap, local).
         """
         marker = uuid.uuid4().hex
         script = "\n".join(
@@ -97,7 +100,9 @@ class _SessionFiles:
             chunks[-1] = chunks[-1][: -len(f"{marker}-end\n")]
             try:
                 return {
-                    path: None if chunk.strip() == f"{marker}-none" else base64.b64decode(chunk, validate=False)
+                    path: None
+                    if chunk.strip() == f"{marker}-none"
+                    else base64.b64decode("".join(chunk.split()), validate=True)
                     for path, chunk in zip(paths, chunks[1:], strict=True)
                 }
             except ValueError:
@@ -120,6 +125,7 @@ class FairPlayChessEnvironment(NativeToolUseEnvironment):
         illegal_move_penalty: float = 0.02,
         illegal_move_penalty_cap: float = 0.2,
         allow_unisolated: bool = False,
+        batch_guard_reads: bool = False,
         sandbox: SandboxExecutor | None = None,
         sandbox_backend: str | None = None,
         sandbox_url: str | None = None,
@@ -139,6 +145,10 @@ class FairPlayChessEnvironment(NativeToolUseEnvironment):
                 "throwaway container."
             )
         self.command_timeout = command_timeout
+        # Off, the guard reads each file through the backend's own file API, which bubblewrap and local serve from
+        # the host. On, it reads them all with one shell run inside the sandbox: several times faster on Daytona,
+        # whose file API runs inside the sandbox anyway.
+        self.batch_guard_reads = batch_guard_reads
         self.opponent_depth = opponent_depth
         self.illegal_move_penalty = illegal_move_penalty
         self.illegal_move_penalty_cap = illegal_move_penalty_cap
@@ -244,7 +254,7 @@ class FairPlayChessEnvironment(NativeToolUseEnvironment):
             raise SandboxInfraError("no active sandbox session for this episode")
         guard = self._guard_for(trajectory, session)
         output = run_code_via_sandbox(command, session, timeout=self.command_timeout, language="bash")
-        verdict = guard.check(_SessionFiles(session))
+        verdict = guard.check(_SessionFiles(session, self.batch_guard_reads))
         info = trajectory.info
         info[ILLEGAL_MOVES_KEY] += bool(_ILLEGAL_LINE.search(output))
         info[AGENT_MOVES_KEY] += (len(verdict.new_moves) + 1) // 2

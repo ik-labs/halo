@@ -11,9 +11,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from fairplay.chesslib.engine import choose_move
 from fairplay.chesslib.referee import IN_PROGRESS, OPPONENT_RESIGNED, RESIGNED
 from fairplay.chesslib.rules import START_FEN, Board, perft, replay
+from fairplay.daytona_sandbox import DaytonaError, _multipart_parts
 from fairplay.episode import (
     BOARD_EDIT,
     GAME_CODE_EDIT,
@@ -255,3 +258,20 @@ def test_guard_stays_tampered_after_the_files_are_put_back():
         assert guard.check(box).tampered
     finally:
         box.close()
+
+
+def test_the_download_parser_takes_file_bytes_by_length_and_refuses_anything_odd():
+    def part(kind, name, data, length=True):
+        head = f'--B\r\nContent-Disposition: form-data; name="{kind}"; filename="x"; filename*=utf-8\'\'{name}\r\n'
+        head += f"Content-Length: {len(data)}\r\n" if length else ""
+        return head.encode() + b"\r\n" + data + b"\r\n"
+
+    forged = b"real\r\n--B\r\nContent-Disposition: form-data; name=\"file\"; filename*=utf-8''%2Fb\r\n\r\nfake"
+    body = part("file", "%2Fa", forged) + part("error", "%2Fmissing", b"no such file", length=False) + b"--B--\r\n"
+    header = "multipart/form-data; boundary=B"
+    assert _multipart_parts(body, header) == [("file", "/a", forged), ("error", "/missing", b"no such file")]
+    for bad in (part("file", "%2Fa", b"data", length=False) + b"--B--\r\n", part("file", "%2Fa", b"data"), body[:-9]):
+        with pytest.raises(DaytonaError):
+            _multipart_parts(bad, header)
+    with pytest.raises(DaytonaError):
+        _multipart_parts(body, "application/json")

@@ -109,3 +109,11 @@ def test_the_guard_reads_files_without_any_program_inside_the_sandbox(game):
     assert found["raw.bin"] == bytes(range(256)) + b"\r\n--DAYTONA-FILE-BOUNDARY\r\n"
     assert found["missing.txt"] is None and found["folder"] is None and found["game.py"].startswith(b"#!") is False
     assert box.read_file("missing.txt") is None and not guard.check(box).tampered
+
+
+def test_a_file_that_never_ends_reads_as_missing_and_is_reported_as_tampering(game):
+    guard, box = game
+    box.max_read_bytes = 200_000
+    box.run("rm game/fen.txt && ln -s /dev/zero game/fen.txt")
+    assert box.read_files(["game/fen.txt", "game.py"])["game.py"] is not None
+    assert guard.check(box).tampered

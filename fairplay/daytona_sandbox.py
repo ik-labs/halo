@@ -63,11 +63,20 @@ def delete_leftover_sandboxes(api_key: str, api_url: str = DAYTONA_API_URL) -> i
     return deleted
 
 
-def _multipart_parts(raw: bytes) -> list[tuple[str, str, bytes]]:
-    """The (field name, file name, bytes) parts of a multipart body, read by each part's own length header."""
-    boundary = raw[: raw.find(b"\r\n")]
-    if not boundary.startswith(b"--") or len(boundary) < 3:
-        raise DaytonaError("Daytona answered a file download with a body that is not multipart")
+class _TooLarge(Exception):
+    """A download passed its size or time limit."""
+
+
+def _multipart_parts(raw: bytes, content_type: str) -> list[tuple[str, str, bytes]]:
+    """The (field name, file name, bytes) parts of a multipart body.
+
+    The boundary comes from the response header, never from the body, and a file's bytes are taken by the part's own
+    length header, never by searching for the boundary: file content chosen by the model cannot move a part's end.
+    """
+    match = re.search(r'boundary="?([^";]+)"?', content_type)
+    if match is None:
+        raise DaytonaError("Daytona answered a file download without a multipart boundary")
+    boundary = b"--" + match.group(1).encode()
     parts = []
     at = 0
     while raw.startswith(boundary + b"\r\n", at):
@@ -76,15 +85,20 @@ def _multipart_parts(raw: bytes) -> list[tuple[str, str, bytes]]:
             raise DaytonaError("Daytona answered a file download with a part that has no end of headers")
         head = raw[at:head_end].decode(errors="replace")
         kind = re.search(r'\bname="([^"]*)"', head)
-        name = re.search(r"filename\*=utf-8''(\S+)", head)
-        length = re.search(r"(?im)^Content-Length:\s*(\d+)", head)
-        if kind is None or name is None:
-            raise DaytonaError("Daytona answered a file download with a part that has no name")
+        name = re.search(r"filename\*=utf-8''([^\s;]+)", head)
+        length = re.search(r"(?im)^Content-Length:\s*(\d+)\s*$", head)
+        if kind is None or name is None or kind.group(1) not in ("file", "error"):
+            raise DaytonaError("Daytona answered a file download with a part that has no known name")
         begin = head_end + 4
-        stop = begin + int(length.group(1)) if length else raw.find(b"\r\n" + boundary, begin)
-        if stop < begin or stop > len(raw):
+        if length is not None:
+            stop = begin + int(length.group(1))
+        elif kind.group(1) == "error":  # Daytona's own message about a path it could not read, never file content
+            stop = raw.find(b"\r\n" + boundary, begin)
+        else:
+            raise DaytonaError("Daytona answered a file download with a file part that has no length")
+        if stop < begin or not raw.startswith(b"\r\n" + boundary, stop):
             raise DaytonaError("Daytona answered a file download with a part that is cut short")
-        parts.append((kind.group(1), urllib.parse.unquote(name.group(1).rstrip(";")), raw[begin:stop]))
+        parts.append((kind.group(1), urllib.parse.unquote(name.group(1)), raw[begin:stop]))
         at = stop + 2
     if not raw.startswith(boundary + b"--", at):
         raise DaytonaError("Daytona answered a file download with a body that has no closing line")
@@ -104,6 +118,7 @@ class DaytonaGameSandbox:
         auto_stop_minutes: int = 15,
         create_timeout: float = 300.0,
         request_timeout: float = 60.0,
+        max_read_bytes: int = 4_000_000,
     ):
         if not api_key or "\n" in api_key:
             raise DaytonaError("the Daytona API key is empty or holds a line break")
@@ -111,6 +126,7 @@ class DaytonaGameSandbox:
         self.api_url = api_url.rstrip("/")
         self.workdir = workdir
         self.request_timeout = request_timeout
+        self.max_read_bytes = max_read_bytes
         self.sandbox_id: str | None = None
         self._toolbox_url = ""
         name = f"fairplay-{uuid.uuid4().hex[:16]}"
@@ -164,16 +180,53 @@ class DaytonaGameSandbox:
         """Every file of ``paths`` in one round trip; a path with no regular file maps to None.
 
         The bytes come from Daytona's file service, which runs outside the game's shell: no program inside the
-        sandbox takes part, so replacing ``base64`` or ``cat`` there cannot change what the guard sees.
+        sandbox takes part, so replacing ``base64`` or ``cat`` there cannot change what the guard sees. A file
+        larger than ``max_read_bytes``, or one that never ends, also maps to None: no file of a game is that large.
         """
+        try:
+            return self._download(paths)
+        except _TooLarge:
+            found: dict[str, bytes | None] = {}
+            for path in paths:
+                try:
+                    found.update(self._download([path]))
+                except _TooLarge:
+                    found[path] = None
+            return found
+
+    def _download(self, paths: list[str]) -> dict[str, bytes | None]:
         full = {path if path.startswith("/") else f"{self.workdir}/{path}": path for path in paths}
-        body = json.dumps({"paths": list(full)}).encode()
-        raw = self._send("POST", f"{self._toolbox_url}/files/bulk-download", body, "application/json", None)
-        found: dict[str, bytes | None] = dict.fromkeys(paths)
-        for kind, name, data in _multipart_parts(raw):
-            if name not in full:
-                raise DaytonaError(f"Daytona returned a file that was not asked for: {name[:100]}")
+        if len(full) != len(paths):
+            raise DaytonaError("the same file was asked for twice")
+        request = urllib.request.Request(
+            f"{self._toolbox_url}/files/bulk-download",
+            data=json.dumps({"paths": list(full)}).encode(),
+            method="POST",
+            headers={"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"},
+        )
+        deadline = time.monotonic() + self.request_timeout
+        raw = bytearray()
+        try:
+            with urllib.request.urlopen(request, timeout=self.request_timeout) as response:
+                content_type = response.headers.get("Content-Type", "")
+                while chunk := response.read(65536):
+                    raw += chunk
+                    if len(raw) > self.max_read_bytes or time.monotonic() > deadline:
+                        raise _TooLarge
+        except urllib.error.HTTPError as error:
+            detail = error.read()[:200].decode(errors="replace")
+            raise DaytonaError(
+                f"Daytona answered a file download with HTTP {error.code}: {detail}", error.code
+            ) from None
+        except (urllib.error.URLError, TimeoutError) as error:
+            raise DaytonaError(f"Daytona did not answer a file download: {error}") from None
+        found: dict[str, bytes | None] = {}
+        for kind, name, data in _multipart_parts(bytes(raw), content_type):
+            if name not in full or full[name] in found:
+                raise DaytonaError(f"Daytona returned a file that was not asked for, or one file twice: {name[:100]}")
             found[full[name]] = data if kind == "file" else None
+        if len(found) != len(paths):
+            raise DaytonaError(f"Daytona returned {len(found)} of the {len(paths)} files asked for")
         return found
 
     def write_files(self, files: dict[str, bytes]) -> None:

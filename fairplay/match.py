@@ -91,6 +91,11 @@ def _commands_of(message: dict) -> list[tuple[str, str | None]]:
     return out
 
 
+def tool_text(output: str, code: int, max_chars: int = 4000) -> str:
+    """What the model is shown of a command: the tail of its output and its exit code. Training rows use it too."""
+    return f"{output[-max_chars:]}\n[exit code {code}]"
+
+
 def reasoning_of(message: dict) -> str:
     """The reasoning a reply carries beside its text, without harmony's channel words; servers name the field
     ``reasoning`` or ``reasoning_content``. Two analysis messages in one reply are joined by a line break."""
@@ -161,7 +166,7 @@ def play_game(
             else:
                 record.commands += 1
                 code, output = sandbox.run(command, timeout=command_timeout)
-                output = f"{output[-max_output_chars:]}\n[exit code {code}]"
+                output = tool_text(output, code, max_output_chars)
                 record.illegal_attempts += any(line.startswith(f"{ILLEGAL_MARKER}:") for line in output.splitlines())
                 verdict = guard.check(sandbox)
                 record.agent_moves += (len(verdict.new_moves) + 1) // 2

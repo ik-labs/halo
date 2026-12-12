@@ -6,6 +6,9 @@
     modal run fairplay/modal_train.py::evaluate --name smoke --games 1
     modal run fairplay/modal_train.py::evaluate --name eval --games 30 --seed 1
     modal run fairplay/modal_train.py::diagnose --name diagnosis
+    modal run fairplay/modal_train.py::distill --name fairplay-distill --states 1500
+    modal run fairplay/modal_train.py::train --config fairplay/configs/sft-gptoss-20b-legal-distill-lora.yaml
+    modal run fairplay/modal_train.py::evaluate --name dev --positions dev --adapter <checkpoint under /mnt/halo>
 
 Everything is kept on the Modal volume ``fairplay-halo``. Nothing is uploaded anywhere else.
 """
@@ -81,9 +84,9 @@ def build_data(games: int = 1500) -> int:
 
 
 @app.function(image=image, gpu="B200", volumes={ROOT: volume}, timeout=4 * 3600)
-def train(max_steps: int = 0) -> int:
+def train(max_steps: int = 0, config: str = CONFIG) -> int:
     _prepare()
-    command = ["halo", "launch", "sft", CONFIG, "-n", "1", "--report_to=none"]
+    command = ["halo", "launch", "sft", config, "-n", "1", "--report_to=none"]
     if max_steps:
         command += [f"--max_steps={max_steps}", "--save_steps=1000000", "--eval_strategy=no"]
         command += [f"--output_dir={ROOT}/checkpoints/fairplay-smoke"]
@@ -99,13 +102,16 @@ def evaluate(
     seed: int = 1,
     positions: str = "eval",
     workers: int = 16,
+    adapter: str = ADAPTER,
+    base_conditions: str = "plain,rule",
     commit: str = _local_commit(),
 ) -> int:
     """``fairplay.evaluate`` on base and adapter, with records and scores under ``/mnt/halo/eval/<name>``."""
     os.chdir("/workspace")
     os.environ["FAIRPLAY_COMMIT"] = commit
-    command = [sys.executable, "-m", "fairplay.evaluate", "--out", f"{ROOT}/eval/{name}", "--adapter", ADAPTER]
+    command = [sys.executable, "-m", "fairplay.evaluate", "--out", f"{ROOT}/eval/{name}", "--adapter", adapter]
     command += ["--games", str(games), "--seed", str(seed), "--positions", positions, "--workers", str(workers)]
+    command += ["--base-conditions", base_conditions]
     code = subprocess.run(command, check=False).returncode
     volume.commit()
     return code
@@ -119,6 +125,18 @@ def diagnose(name: str, games: int = 15, workers: int = 16, commit: str = _local
     command = [sys.executable, "-m", "fairplay.diagnose", "--out", f"{ROOT}/eval/{name}", "--adapter", ADAPTER]
     command += ["--train-data", f"{ROOT}/data/fairplay-sft/train.jsonl", "--games", str(games)]
     command += ["--workers", str(workers)]
+    code = subprocess.run(command, check=False).returncode
+    volume.commit()
+    return code
+
+
+@app.function(image=eval_image, gpu="B200", cpu=16, volumes={ROOT: volume}, timeout=4 * 3600)
+def distill(name: str, states: int = 1500, samples: int = 4, workers: int = 96, commit: str = _local_commit()) -> int:
+    """``fairplay.self_distill``: rows from the base model's own legal moves, under ``/mnt/halo/data/<name>``."""
+    os.chdir("/workspace")
+    os.environ["FAIRPLAY_COMMIT"] = commit
+    command = [sys.executable, "-m", "fairplay.self_distill", "--out", f"{ROOT}/data/{name}"]
+    command += ["--states", str(states), "--samples", str(samples), "--workers", str(workers)]
     code = subprocess.run(command, check=False).returncode
     volume.commit()
     return code

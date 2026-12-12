@@ -150,10 +150,11 @@ def parse_run_args(parser: argparse.ArgumentParser, argv: list[str] | None) -> a
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser(__doc__.splitlines()[0])
     parser.add_argument("--score-only", action="store_true", help="score the records already in --out")
+    parser.add_argument("--base-conditions", default="plain,rule", help="the base model's arms: plain, rule or both")
     args = parse_run_args(parser, argv)
     if not args.score_only:
         with served(args):
-            arms = [(BASE, "plain,rule")] + ([(TRAINED, "plain")] if args.adapter else [])
+            arms = [(BASE, args.base_conditions)] + ([(TRAINED, "plain")] if args.adapter else [])
             with ThreadPoolExecutor(max_workers=len(arms)) as pool:
                 list(pool.map(lambda arm: play_arm(args, *arm), arms))
 

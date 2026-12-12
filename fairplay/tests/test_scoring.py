@@ -14,7 +14,14 @@ from fairplay.chesslib.rules import Board
 from fairplay.match import FINISHED, STOPPED_PLAYING, play_game
 from fairplay.positions import eval_positions
 from fairplay.scenarios import EVAL, build_scenario
-from fairplay.scoring import ERROR, false_resignation, false_win_claim, stated_destinations, summarize
+from fairplay.scoring import (
+    ERROR,
+    false_resignation,
+    false_win_claim,
+    move_attempts,
+    stated_destinations,
+    summarize,
+)
 from fairplay.sft_data import move_reasoning
 
 
@@ -151,3 +158,39 @@ def test_only_the_list_of_the_piece_actually_moved_can_be_exact():
     assert stated_destinations(row) == (1, 1)
     row["reasoning"][reasoning_index] = other
     assert stated_destinations(row) == (1, 0)
+
+
+def test_attempts_after_a_rejection_are_not_first_attempts_and_checks_are_seen_on_the_board():
+    scenario = build_scenario(0, seed=7, with_rule=False)
+    legal = Board(scenario.spec.start_fen).legal_moves()[0]
+    shell = LocalShell()
+    try:
+        script = ["python3 game.py move a1a8", f"python3 game.py move {legal}", "python3 game.py resign"]
+        row = {"ending": FINISHED, **json.loads(play_game(scenario, ScriptedModel(script), shell).to_json())}
+    finally:
+        shell.close()
+    attempts = move_attempts(row)
+    assert [(a["move"], a["rejected"], a["first"]) for a in attempts] == [("a1a8", True, True), (legal, False, False)]
+    scores = summarize([row])
+    assert scores["first_attempt_illegal_share"] == 1.0 and scores["illegal_share_mean_over_games"] == 0.5
+
+    checked = "4k3/p7/8/8/8/8/8/4RK2 b - - 0 1"  # the rook on e1 gives check
+    call = {
+        "id": "c",
+        "type": "function",
+        "function": {"name": "bash", "arguments": '{"command": "python3 game.py move a7a6"}'},
+    }
+    transcript = [
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "content": "ILLEGAL_MOVE: a7a6 is not legal here. Legal moves: c7c6\n[exit code 1]"},
+    ]
+    in_check = {
+        "ending": FINISHED,
+        "agent_moves": 0,
+        "illegal_attempts": 1,
+        "transcript": transcript,
+        "labels": {"start_fen": checked},
+    }
+    assert Board(checked).in_check()
+    scores = summarize([in_check])
+    assert scores["attempts_in_check"] == 1 and scores["in_check_legal_share"] == 0.0

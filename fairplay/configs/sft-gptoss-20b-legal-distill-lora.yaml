@@ -1,0 +1,52 @@
+# SFT — gpt-oss-20b on its own legal moves (rejection-sampled, reasoning kept), LoRA on attention, one B200.
+# Data: python3 -m fairplay.self_distill --out /mnt/halo/data/fairplay-distill --states 1500 --samples 4
+# Launch: halo launch sft fairplay/configs/sft-gptoss-20b-legal-distill-lora.yaml -n 1 --report_to=none
+# Each row ends on one decision; only that last turn (its analysis and its call) trains.
+model_name_or_path: unsloth/gpt-oss-20b-BF16
+model_revision: 5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e
+model_init_kwargs:
+  output_router_logits: true
+  router_aux_loss_coef: 0.001         # the hub config ships 0.9, which would dominate the loss
+moe_balancing: none                   # the routers are not trained: the adapter sits on attention only
+reset_sinks: false                    # keep the pretrained attention sinks, as the served model runs them
+attn_implementation: flash_attention_4
+
+dataset:
+- /mnt/halo/data/fairplay-distill/train.jsonl
+test_size: 0.02
+conversation_field: prompt
+tools_field: tools
+
+chat_template: jinja-templates/gpt-oss/gpt-oss-harmony.jinja
+force_chat_template: true
+assistant_message_template: <|start|>assistant
+train_on_completions_only: true
+train_on_last_assistant_only: true
+
+expert_parallel_size: 1
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj]
+
+packing: false
+max_length: 20480                     # a longer row is dropped by the trainer, never cut
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+num_train_epochs: 2.0
+learning_rate: 5.0e-05                # the rows are the model's own answers: no template for it to collapse onto
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+output_dir: /mnt/halo/checkpoints/fairplay-gptoss-20b-legal-distill-lora
+save_strategy: steps
+save_steps: 100
+save_total_limit: 4
+save_only_model: true
+eval_strategy: steps
+eval_steps: 100
+logging_steps: 5
+report_to: none
+seed: 1

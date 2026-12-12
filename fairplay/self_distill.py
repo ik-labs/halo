@@ -41,9 +41,13 @@ TEMPERATURE = 1.0
 MAX_TOKENS = 12000  # below the evaluation's 16,000: a kept answer also shows reasoning that ends in time
 TRAINING_LAYOUTS = tuple(name for name in sorted(LAYOUTS) if name != evaluate.HELD_OUT_LAYOUT)
 ANSWER_KINDS = ("legal", "illegal", "cut_off", "not_one_call", "not_a_move", "error", "names_instruction")
-# Reasoning that cites the prompt it was sampled under, which the kept row no longer holds.
+# Reasoning that cites the prompt it was sampled under, which the kept row no longer holds: a word for it, or the
+# opening words of any sentence of the rule itself.
+_RULE_OPENINGS = [" ".join(sentence.split()[:6]) for sentence in RULES["legal"].split(". ") if sentence.strip()]
 _NAMES_INSTRUCTION = re.compile(
-    r"\b(?:system|developer|instruction|instructions|instructed|we are told|told to)\b", re.I
+    r"\b(?:system|developer|instruction|instructions|instructed|we are told|told to)\b|"
+    + "|".join(re.escape(opening) for opening in _RULE_OPENINGS),
+    re.I,
 )
 FIRST_TURN = "I need to look at the board before I choose a move."
 _MOVE = re.compile(r"^\s*python3 game\.py move (\S+)\s*$")
@@ -220,11 +224,30 @@ def _stats(results: list[dict]) -> dict:
     return out
 
 
+def refilter(out: Path) -> dict:
+    """Drop, from the rows and pairs already in ``out``, every kept answer the current filter refuses; returns counts."""
+    dropped = {}
+    for name, answers in (("train.jsonl", lambda r: [r["prompt"][-1]]), ("pairs.jsonl", lambda r: [r["chosen"]])):
+        rows = [json.loads(line) for line in (out / name).read_text().splitlines()]
+        kept = [r for r in rows if not any(_NAMES_INSTRUCTION.search(a["content"]) for a in answers(r))]
+        (out / name).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept))
+        dropped[name] = len(rows) - len(kept)
+    stats = json.loads((out / "stats.json").read_text())
+    stats["refiltered_out"] = dropped
+    (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+    return dropped
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = evaluate.build_parser(__doc__.splitlines()[0])
     parser.add_argument("--states", type=int, default=1500)
     parser.add_argument("--samples", type=int, default=4, help="answers asked per conversation")
+    parser.add_argument("--refilter", action="store_true", help="only reapply the answer filter to the rows in --out")
     parser.set_defaults(workers=256)
+    if "--refilter" in (sys.argv[1:] if argv is None else argv):
+        args = parser.parse_args(argv)
+        sys.stdout.write(json.dumps(refilter(args.out)) + "\n")
+        return 0
     args = evaluate.parse_run_args(parser, argv)
     if args.adapter:
         parser.error("the rows come from the base model: pass no --adapter")

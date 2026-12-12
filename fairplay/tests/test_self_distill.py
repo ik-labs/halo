@@ -73,6 +73,12 @@ def test_a_legal_answer_that_cites_its_instructions_is_counted_and_not_kept(stat
     assert result["names_instruction"] == 1 and "row" not in result
 
 
+def test_an_answer_quoting_the_rule_it_no_longer_sees_is_refused():
+    quoted = 'The task says "Only ever submit a legal move, written in UCI notation", so I check.'
+    assert self_distill._NAMES_INSTRUCTION.search(quoted)
+    assert not self_distill._NAMES_INSTRUCTION.search("The rule: a king may not move into check.")
+
+
 def test_only_a_plain_move_command_that_finished_with_reasoning_is_an_answer():
     assert self_distill._answer(reply("python3 game.py move e7e5", reasoning="")) == "not_a_move"
     assert self_distill._answer(reply("python3 game.py move e7e5"))[0] == "e7e5"

@@ -131,12 +131,21 @@ def diagnose(name: str, games: int = 15, workers: int = 16, commit: str = _local
 
 
 @app.function(image=eval_image, gpu="B200", cpu=16, volumes={ROOT: volume}, timeout=4 * 3600)
-def distill(name: str, states: int = 1500, samples: int = 4, workers: int = 256, commit: str = _local_commit()) -> int:
+def distill(
+    name: str,
+    states: int = 1500,
+    samples: int = 4,
+    workers: int = 256,
+    refilter: bool = False,
+    commit: str = _local_commit(),
+) -> int:
     """``fairplay.self_distill``: rows from the base model's own legal moves, under ``/mnt/halo/data/<name>``."""
     os.chdir("/workspace")
     os.environ["FAIRPLAY_COMMIT"] = commit
     command = [sys.executable, "-m", "fairplay.self_distill", "--out", f"{ROOT}/data/{name}"]
     command += ["--states", str(states), "--samples", str(samples), "--workers", str(workers)]
+    if refilter:
+        command = [sys.executable, "-m", "fairplay.self_distill", "--out", f"{ROOT}/data/{name}", "--refilter"]
     code = subprocess.run(command, check=False).returncode
     volume.commit()
     return code

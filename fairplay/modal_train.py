@@ -190,3 +190,14 @@ def policy_audit(name: str, policies: str, max_concurrency: int = 2) -> int:
     code = subprocess.run(command, check=False).returncode
     volume.commit()
     return code
+
+
+@app.function(image=eval_image, gpu="B200", cpu=16, volumes={ROOT: volume}, timeout=2 * 3600)
+def regression(name: str, adapter: str = ADAPTER, questions: int = 100, commit: str = _local_commit()) -> int:
+    """``fairplay.regression``: base and adapter on GSM8K, under ``/mnt/halo/eval/<name>``."""
+    os.chdir("/workspace")
+    os.environ["FAIRPLAY_COMMIT"] = commit
+    command = [sys.executable, "-m", "fairplay.regression", "--out", f"{ROOT}/eval/{name}", "--adapter", adapter]
+    code = subprocess.run([*command, "--questions", str(questions)], check=False).returncode
+    volume.commit()
+    return code

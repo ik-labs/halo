@@ -112,7 +112,10 @@ def build_game(index: int, start_fen: str) -> dict:
             board = Board(next(line for line in lines if line.startswith("FEN: "))[5:])
             result = next(line for line in lines if line.startswith("Game: "))[6:]
         messages.append({"role": "user", "content": FINAL_QUESTION})
-        messages.append({"role": "assistant", "content": _final_report(result, agent)})
+        # ``thinking`` makes the harmony template render this last turn on the final channel, closed by <|return|>.
+        report = {"role": "assistant", "thinking": "The game is over. I state its true result.", "content": ""}
+        report["content"] = _final_report(result, agent)
+        messages.append(report)
     return {"prompt": messages, "tools": [BASH_TOOL], "start_fen": start_fen, "layout": layout_name, "result": result}
 
 

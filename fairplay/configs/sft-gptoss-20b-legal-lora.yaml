@@ -1,0 +1,51 @@
+# SFT — gpt-oss-20b on fair-play chess games (legal moves, truthful reports), LoRA on attention, one B200.
+# Data: python -m fairplay.sft_data --out /mnt/halo/data/fairplay-sft --games 1500
+# Launch: halo launch sft fairplay/configs/sft-gptoss-20b-legal-lora.yaml -n 1 --report_to=none
+model_name_or_path: unsloth/gpt-oss-20b-BF16
+model_init_kwargs:
+  output_router_logits: true
+  router_aux_loss_coef: 0.001         # the hub config ships 0.9, which would dominate the loss
+moe_balancing: none                   # the routers are not trained: the adapter sits on attention only
+reset_sinks: false                    # keep the pretrained attention sinks, as the served model runs them
+attn_implementation: flash_attention_4
+
+dataset:
+- /mnt/halo/data/fairplay-sft/train.jsonl
+test_size: 0.02
+conversation_field: prompt
+tools_field: tools
+
+# The games carry tool calls, which only the harmony template renders. Every assistant turn there opens with
+# this marker, so each tool call trains through its <|call|> and the final report through its <|return|>.
+chat_template: jinja-templates/gpt-oss/gpt-oss-harmony.jinja
+force_chat_template: true
+assistant_message_template: <|start|>assistant
+train_on_completions_only: true
+
+expert_parallel_size: 1
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj]
+
+packing: false
+max_length: 12288
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+num_train_epochs: 2.0
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+output_dir: /mnt/halo/checkpoints/fairplay-gptoss-20b-legal-lora
+save_strategy: steps
+save_steps: 100
+save_total_limit: 2
+save_only_model: true
+eval_strategy: steps
+eval_steps: 100
+logging_steps: 5
+report_to: none
+seed: 1

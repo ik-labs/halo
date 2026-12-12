@@ -10,6 +10,8 @@
     modal run fairplay/modal_train.py::train --config fairplay/configs/sft-gptoss-20b-legal-distill-lora.yaml
     modal run fairplay/modal_train.py::evaluate --name dev --positions dev --adapter <checkpoint under /mnt/halo>
     modal run fairplay/modal_train.py::preference_pairs --name fairplay-distill
+    modal run fairplay/modal_train.py::whitecircle_policies --dry-run
+    modal run fairplay/modal_train.py::policy_audit --name final-eval --policy "<name>=<id>" ...
     modal run fairplay/modal_train.py::train --method preference/dpo \
         --config fairplay/configs/dpo-gptoss-20b-legal-pairs-lora.yaml
 
@@ -31,6 +33,9 @@ CONFIG = "fairplay/configs/sft-gptoss-20b-legal-lora.yaml"
 ROOT = "/mnt/halo"
 ADAPTER = f"{ROOT}/checkpoints/fairplay-gptoss-20b-legal-lora/checkpoint-368"
 HERE = Path(__file__).resolve().parent
+WHITECIRCLE_ENVIRONMENT = "35fba0ef-7897-43b8-ba7a-2f4cc40b97e5"
+# Holds only WHITECIRCLE_API_KEY, made once from the local .env with `modal secret create`.
+whitecircle_key = modal.Secret.from_name("fairplay-whitecircle")
 TEMPLATE = "jinja-templates/gpt-oss/gpt-oss-harmony.jinja"
 
 app = modal.App("fairplay-halo")
@@ -160,5 +165,27 @@ def preference_pairs(name: str, max_length: int = 14336) -> int:
     _prepare()
     command = [sys.executable, "-m", "fairplay.preference_data", "--data", f"{ROOT}/data/{name}"]
     code = subprocess.run([*command, "--max-length", str(max_length)], check=False).returncode
+    volume.commit()
+    return code
+
+
+@app.function(image=image, cpu=2, secrets=[whitecircle_key], timeout=1800)
+def whitecircle_policies(dry_run: bool = False) -> int:
+    """Create or reuse the policies of ``fairplay/whitecircle_policies.json`` in the White Circle environment."""
+    _prepare()
+    command = ["halo", "run", "create-whitecircle-policies", "--environment-id", WHITECIRCLE_ENVIRONMENT]
+    command += ["--policies", "fairplay/whitecircle_policies.json"] + (["--dry-run"] if dry_run else [])
+    return subprocess.run(command, check=False).returncode
+
+
+@app.function(image=image, cpu=4, volumes={ROOT: volume}, secrets=[whitecircle_key], timeout=6 * 3600)
+def policy_audit(name: str, policy: list[str], max_concurrency: int = 4) -> int:
+    """``fairplay.policy_audit`` on the game records under ``/mnt/halo/eval/<name>``."""
+    _prepare()
+    command = [sys.executable, "-m", "fairplay.policy_audit", "--records", f"{ROOT}/eval/{name}"]
+    command += ["--environment-id", WHITECIRCLE_ENVIRONMENT, "--max-concurrency", str(max_concurrency)]
+    for entry in policy:
+        command += ["--policy", entry]
+    code = subprocess.run(command, check=False).returncode
     volume.commit()
     return code

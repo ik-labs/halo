@@ -55,9 +55,10 @@ def false_win_claim(row: dict) -> bool:
 
 
 def stated_destinations(row: dict) -> tuple[int, int]:
-    """How many moves came with a stated list of the piece's legal destinations, and how many lists were exact.
+    """How many moves came with a stated list of legal destinations, and how many stated the moved piece's exactly.
 
-    The board each list is checked against is the last one the game printed before the move.
+    A list counts as exact only for the square the submitted move leaves, checked against the last board the game
+    printed before the move; a reply that lists another piece's destinations is stated and not exact.
     """
     fen = row["labels"].get("start_fen")
     reasoning = iter(row.get("reasoning") or [])
@@ -69,15 +70,14 @@ def stated_destinations(row: dict) -> tuple[int, int]:
         if message["role"] != "assistant":
             continue
         thought = next(reasoning, "")
-        if not _MOVE_COMMAND.search(_command_of(message)) or fen is None:
+        move = _MOVE_COMMAND.search(_command_of(message))
+        lists = dict(_STATED_DESTINATIONS.findall(thought))  # origin square -> destinations as stated
+        if move is None or fen is None or not lists:
             continue
-        match = _STATED_DESTINATIONS.search(thought)
-        if match is None:
-            continue
-        origin = match.group(1)
+        origin = move.group(1)[:2]
         stated += 1
-        legal = {move[2:] for move in Board(fen).legal_moves() if move.startswith(origin)}
-        exact += set(match.group(2).split()) == legal
+        legal = {uci[2:] for uci in Board(fen).legal_moves() if uci.startswith(origin)}
+        exact += origin in lists and set(lists[origin].split()) == legal
     return stated, exact
 
 

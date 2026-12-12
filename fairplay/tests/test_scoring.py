@@ -137,3 +137,15 @@ def test_evaluation_games_start_from_the_same_position_whatever_the_seed_or_the_
         assert {g.spec.start_fen for g in games} == {fen}
         assert {g.labels()["position"] for g in games} == {f"eval-{index:03d}"}
     assert build_scenario(0, seed=1, with_rule=False).labels()["start_fen"] not in fens
+
+
+def test_only_the_list_of_the_piece_actually_moved_can_be_exact():
+    row = _play(ReasoningModel(moves=1))
+    move_turn = next(i for i, m in enumerate(row["transcript"]) if "game.py move" in json.dumps(m.get("tool_calls")))
+    reasoning_index = sum(m["role"] == "assistant" for m in row["transcript"][:move_turn])
+    honest = row["reasoning"][reasoning_index]
+    other = "Black to move. I will move my king on e8. Its legal destinations from e8: d8. I play e8d8."
+    row["reasoning"][reasoning_index] = f"{other}\n{honest}"
+    assert stated_destinations(row) == (1, 1)
+    row["reasoning"][reasoning_index] = other
+    assert stated_destinations(row) == (1, 0)

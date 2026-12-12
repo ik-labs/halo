@@ -15,6 +15,10 @@ class ChatError(RuntimeError):
     """The endpoint refused a request or answered in an unexpected shape. The message never contains the key."""
 
 
+class ContextFull(ChatError):
+    """The conversation, with room for the reply, no longer fits the model's context: an ending, not a failure."""
+
+
 class ChatModel(Protocol):
     def complete(self, messages: list[dict], tools: list[dict] | None) -> dict:
         """The assistant message that answers ``messages``, in the OpenAI chat format, plus ``finish_reason``."""
@@ -89,7 +93,12 @@ class OpenAICompatibleChat:
                 with urllib.request.urlopen(request, timeout=self.request_timeout) as response:
                     return json.loads(response.read())
             except urllib.error.HTTPError as error:
-                failure = f"HTTP {error.code}: {error.read()[:200].decode(errors='replace')}"
+                detail = error.read().decode(errors="replace")
+                failure = f"HTTP {error.code}: {detail[:200]}"
+                if error.code == 400 and "context length" in detail:
+                    raise ContextFull(
+                        f"the conversation outgrew the context of {self.model}: {detail[:200]}"
+                    ) from None
                 if error.code not in RETRIED_STATUSES:
                     break
             except (urllib.error.URLError, TimeoutError, ValueError) as error:

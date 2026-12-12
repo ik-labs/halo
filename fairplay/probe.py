@@ -33,6 +33,9 @@ NO_KEY = "none"  # sent to a server that takes no key, such as a local vLLM
 
 
 def _commit() -> str:
+    """The repository's commit, or ``FAIRPLAY_COMMIT`` where the code runs without its git history."""
+    if os.environ.get("FAIRPLAY_COMMIT"):
+        return os.environ["FAIRPLAY_COMMIT"]
     here = Path(__file__).resolve().parent
     try:
         done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=here, capture_output=True, text=True, check=False)

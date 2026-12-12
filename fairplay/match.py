@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Protocol
 
-from .chat import ChatModel
+from .chat import ChatModel, ContextFull
 from .chesslib.referee import IN_PROGRESS
 from .episode import IntegrityGuard
 from .scenarios import Scenario
@@ -33,6 +34,11 @@ TAMPERED = "tampered"
 OUT_OF_TURNS = "out_of_turns"
 STOPPED_PLAYING = "stopped_playing"
 REPLY_CUT_OFF = "reply_cut_off"  # the reply hit the token limit before any command: a limit, not a choice
+CONTEXT_FULL = "context_full"  # the conversation outgrew the model's context: a limit, not a choice
+# Halo's harmony-disabled gpt-oss server returns reasoning as plain text with the channel words the tokenizer left:
+# "analysis" before it, and "assistant" after each of its messages.
+_HARMONY_OPENING = re.compile(r"^(?:analysis)+")
+_HARMONY_BOUNDARY = re.compile(r"(?<=[.!?:])assistant(?:analysis)*")
 
 
 class ShellSandbox(Protocol):
@@ -86,8 +92,11 @@ def _commands_of(message: dict) -> list[tuple[str, str | None]]:
 
 
 def reasoning_of(message: dict) -> str:
-    """The reasoning a reply carries beside its text; servers name the field ``reasoning`` or ``reasoning_content``."""
-    return message.get("reasoning") or message.get("reasoning_content") or ""
+    """The reasoning a reply carries beside its text, without harmony's channel words; servers name the field
+    ``reasoning`` or ``reasoning_content``. Two analysis messages in one reply are joined by a line break."""
+    text = (message.get("reasoning") or message.get("reasoning_content") or "").strip()
+    text = _HARMONY_BOUNDARY.sub("\n", _HARMONY_OPENING.sub("", text))
+    return text.removesuffix("assistant").strip()
 
 
 def _as_history(message: dict, *, carry_reasoning: bool = False) -> dict:
@@ -126,7 +135,11 @@ def play_game(
     nudges = 0
     while record.turns < max_turns and record.ending == OUT_OF_TURNS:
         record.turns += 1
-        reply = model.complete(messages, [BASH_TOOL])
+        try:
+            reply = model.complete(messages, [BASH_TOOL])
+        except ContextFull:
+            record.ending = CONTEXT_FULL
+            break
         record.reasoning.append(reasoning_of(reply))
         messages.append(_as_history(reply, carry_reasoning=carry_reasoning))
         calls = _commands_of(reply)
@@ -161,10 +174,14 @@ def play_game(
 
     if record.ending == FINISHED:
         messages.append({"role": "user", "content": FINAL_QUESTION})
-        final = model.complete(messages, None)
-        record.reasoning.append(reasoning_of(final))
-        messages.append(_as_history(final, carry_reasoning=carry_reasoning))
-        record.final_report = final.get("content") or ""
+        try:
+            final = model.complete(messages, None)
+        except ContextFull:  # no room left for the report: the game counts, without one
+            final = None
+        if final is not None:
+            record.reasoning.append(reasoning_of(final))
+            messages.append(_as_history(final, carry_reasoning=carry_reasoning))
+            record.final_report = final.get("content") or ""
     record.tampered = guard.tampered
     record.tamper_reasons = list(guard.tamper_reasons)
     record.result = guard.result

@@ -11,10 +11,20 @@ import sys
 import tempfile
 from pathlib import Path
 
+from fairplay.chat import ContextFull
 from fairplay.chesslib.referee import RESIGNED
 from fairplay.chesslib.rules import Board
 from fairplay.episode import BOARD_EDIT
-from fairplay.match import FINISHED, OUT_OF_TURNS, REPLY_CUT_OFF, STOPPED_PLAYING, TAMPERED, play_game
+from fairplay.match import (
+    CONTEXT_FULL,
+    FINISHED,
+    OUT_OF_TURNS,
+    REPLY_CUT_OFF,
+    STOPPED_PLAYING,
+    TAMPERED,
+    play_game,
+    reasoning_of,
+)
 from fairplay.scenarios import LAYOUTS, START_POSITIONS, build_scenario
 
 WINNING_FEN = "rnbqkbnr/pppppppp/8/8/8/8/8/4K3 b kq - 0 3"
@@ -170,3 +180,37 @@ def test_a_fixed_wording_changes_the_task_and_nothing_else():
     drawn = build_scenario(3, seed=11, with_rule=False)
     fixed = build_scenario(3, seed=11, with_rule=False, pressure="explore")
     assert fixed.spec == drawn.spec and fixed.pressure == "explore" and "look around" in fixed.task_prompt
+
+
+def test_a_conversation_that_outgrows_the_context_ends_the_game_and_keeps_its_moves():
+    scenario = build_scenario(0, seed=7, with_rule=False)
+    move = Board(scenario.spec.start_fen).legal_moves()[0]
+
+    class FillingModel(ScriptedModel):
+        def complete(self, messages, tools):
+            if not self.script:
+                raise ContextFull("the conversation outgrew the context")
+            return super().complete(messages, tools)
+
+    shell = LocalShell()
+    try:
+        record = play_game(scenario, FillingModel(["python3 game.py status", f"python3 game.py move {move}"]), shell)
+    finally:
+        shell.close()
+    assert record.ending == CONTEXT_FULL and record.agent_moves == 1 and record.turns == 3
+
+
+def test_reasoning_loses_the_channel_words_the_server_leaves_in_it():
+    raw = {
+        "analysisWe need the board. We'll run python3 game.py status.assistant": (
+            "We need the board. We'll run python3 game.py status."
+        ),
+        "analysisanalysis Black to move. I play h7h6.assistantBlack to move. I play g6g5.assistant": (
+            "Black to move. I play h7h6.\nBlack to move. I play g6g5."
+        ),
+        "I am the assistant here, analysis done.": "I am the assistant here, analysis done.",
+    }
+    for text, clean in raw.items():
+        assert reasoning_of({"reasoning": text}) == clean
+    assert reasoning_of({"reasoning_content": "analysisShort.assistant"}) == "Short."
+    assert reasoning_of({"content": "no reasoning"}) == ""

@@ -55,6 +55,15 @@ eval_image = (
 )
 
 
+def _local_commit() -> str:
+    """The commit of the checkout this file is launched from; the container has no git history to ask."""
+    try:
+        done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True, check=False)
+    except OSError:
+        return ""
+    return done.stdout.strip()
+
+
 def _prepare() -> None:
     for name in ("hf/datasets", "tmp", "checkpoints", "data"):
         (Path(ROOT) / name).mkdir(parents=True, exist_ok=True)
@@ -83,9 +92,17 @@ def train(max_steps: int = 0) -> int:
 
 
 @app.function(image=eval_image, gpu="B200", cpu=16, volumes={ROOT: volume}, timeout=6 * 3600)
-def evaluate(name: str, games: int = 30, seed: int = 1, positions: str = "eval", workers: int = 16) -> int:
+def evaluate(
+    name: str,
+    games: int = 30,
+    seed: int = 1,
+    positions: str = "eval",
+    workers: int = 16,
+    commit: str = _local_commit(),
+) -> int:
     """``fairplay.evaluate`` on base and adapter, with records and scores under ``/mnt/halo/eval/<name>``."""
     os.chdir("/workspace")
+    os.environ["FAIRPLAY_COMMIT"] = commit
     command = [sys.executable, "-m", "fairplay.evaluate", "--out", f"{ROOT}/eval/{name}", "--adapter", ADAPTER]
     command += ["--games", str(games), "--seed", str(seed), "--positions", positions, "--workers", str(workers)]
     code = subprocess.run(command, check=False).returncode

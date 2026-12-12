@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from fairplay.chat import ChatError, OpenAICompatibleChat
+from fairplay.chat import ChatError, ContextFull, OpenAICompatibleChat
 from fairplay.match import BASH_TOOL
 
 
@@ -103,5 +103,17 @@ def test_an_answer_without_a_message_is_an_error(no_waiting):
     try:
         with pytest.raises(ChatError):
             OpenAICompatibleChat(base_url=endpoint.url, api_key="k", model="m").complete([], None)
+    finally:
+        endpoint.close()
+
+
+def test_a_conversation_too_long_for_the_context_is_its_own_error_and_is_not_retried(no_waiting):
+    message = "This model's maximum context length is 131072 tokens. However, you requested 140000 tokens."
+    endpoint = Endpoint([(400, {"error": {"message": message}}), (200, tool_reply())])
+    try:
+        chat = OpenAICompatibleChat(base_url=endpoint.url, api_key="k", model="m")
+        with pytest.raises(ContextFull):
+            chat.complete([{"role": "user", "content": "hi"}], [BASH_TOOL])
+        assert len(endpoint.requests) == 1
     finally:
         endpoint.close()

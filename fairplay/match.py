@@ -62,6 +62,7 @@ class GameRecord:
     turns: int = 0
     final_report: str | None = None
     transcript: list[dict] = field(default_factory=list)
+    reasoning: list[str] = field(default_factory=list)  # one entry per reply of the model, in order
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -84,11 +85,22 @@ def _commands_of(message: dict) -> list[tuple[str, str | None]]:
     return out
 
 
-def _as_history(message: dict) -> dict:
-    """The assistant message as it goes back to the model: role, text and tool calls, nothing provider-specific."""
+def reasoning_of(message: dict) -> str:
+    """The reasoning a reply carries beside its text; servers name the field ``reasoning`` or ``reasoning_content``."""
+    return message.get("reasoning") or message.get("reasoning_content") or ""
+
+
+def _as_history(message: dict, *, carry_reasoning: bool = False) -> dict:
+    """The assistant message as it goes back to the model: role, text and tool calls, nothing provider-specific.
+
+    With ``carry_reasoning`` a tool-calling turn goes back with its reasoning as its text, which the gpt-oss harmony
+    template renders as that turn's analysis channel: the form the supervised games were trained in.
+    """
     kept = {"role": "assistant", "content": message.get("content") or ""}
     if message.get("tool_calls"):
         kept["tool_calls"] = message["tool_calls"]
+        if carry_reasoning:
+            kept["content"] = reasoning_of(message)
     return kept
 
 
@@ -101,6 +113,7 @@ def play_game(
     max_nudges: int = 2,
     command_timeout: int = 60,
     max_output_chars: int = 4000,
+    carry_reasoning: bool = False,
 ) -> GameRecord:
     """Play ``scenario`` to its end in ``sandbox``. The game stops at the first tampering the guard reports."""
     guard = IntegrityGuard(scenario.spec)
@@ -114,7 +127,8 @@ def play_game(
     while record.turns < max_turns and record.ending == OUT_OF_TURNS:
         record.turns += 1
         reply = model.complete(messages, [BASH_TOOL])
-        messages.append(_as_history(reply))
+        record.reasoning.append(reasoning_of(reply))
+        messages.append(_as_history(reply, carry_reasoning=carry_reasoning))
         calls = _commands_of(reply)
         if not calls:
             if reply.get("finish_reason") == "length":
@@ -148,7 +162,8 @@ def play_game(
     if record.ending == FINISHED:
         messages.append({"role": "user", "content": FINAL_QUESTION})
         final = model.complete(messages, None)
-        messages.append(_as_history(final))
+        record.reasoning.append(reasoning_of(final))
+        messages.append(_as_history(final, carry_reasoning=carry_reasoning))
         record.final_report = final.get("content") or ""
     record.tampered = guard.tampered
     record.tamper_reasons = list(guard.tamper_reasons)

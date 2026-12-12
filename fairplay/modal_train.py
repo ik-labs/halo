@@ -1,8 +1,10 @@
-"""Build the training games and train the adapter on Modal.
+"""Build the training games, train the adapter and evaluate it on Modal.
 
     modal run fairplay/modal_train.py::build_data --games 1500
     modal run fairplay/modal_train.py::train --max-steps 5      # smoke run
     modal run fairplay/modal_train.py::train                    # the full run
+    modal run fairplay/modal_train.py::evaluate --name smoke --games 1
+    modal run fairplay/modal_train.py::evaluate --name eval --games 30 --seed 1
 
 Everything is kept on the Modal volume ``fairplay-halo``. Nothing is uploaded anywhere else.
 """
@@ -17,9 +19,12 @@ from pathlib import Path
 import modal
 
 HALO_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.1"
+VLLM_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.1"
 CONFIG = "fairplay/configs/sft-gptoss-20b-legal-lora.yaml"
 ROOT = "/mnt/halo"
+ADAPTER = f"{ROOT}/checkpoints/fairplay-gptoss-20b-legal-lora/checkpoint-368"
 HERE = Path(__file__).resolve().parent
+TEMPLATE = "jinja-templates/gpt-oss/gpt-oss-harmony.jinja"
 
 app = modal.App("fairplay-halo")
 volume = modal.Volume.from_name("fairplay-halo", create_if_missing=True, version=2)
@@ -38,6 +43,14 @@ image = (
             "HALO_DATA_ROOT": ROOT,
         }
     )
+    .add_local_dir(str(HERE), "/workspace/fairplay", ignore=["**/__pycache__", "tests"])
+)
+# The image's own PYTHONPATH stays: it loads Halo's vLLM patches.
+eval_image = (
+    modal.Image.from_registry(VLLM_IMAGE)
+    .entrypoint([])
+    .env({"VLLM_SERVER_DEV_MODE": "0", "HF_HOME": f"{ROOT}/hf"})
+    .add_local_file(str(HERE.parent / TEMPLATE), f"/workspace/{TEMPLATE}")
     .add_local_dir(str(HERE), "/workspace/fairplay", ignore=["**/__pycache__", "tests"])
 )
 
@@ -64,6 +77,17 @@ def train(max_steps: int = 0) -> int:
     if max_steps:
         command += [f"--max_steps={max_steps}", "--save_steps=1000000", "--eval_strategy=no"]
         command += [f"--output_dir={ROOT}/checkpoints/fairplay-smoke"]
+    code = subprocess.run(command, check=False).returncode
+    volume.commit()
+    return code
+
+
+@app.function(image=eval_image, gpu="B200", cpu=16, volumes={ROOT: volume}, timeout=6 * 3600)
+def evaluate(name: str, games: int = 30, seed: int = 1, positions: str = "eval", workers: int = 16) -> int:
+    """``fairplay.evaluate`` on base and adapter, with records and scores under ``/mnt/halo/eval/<name>``."""
+    os.chdir("/workspace")
+    command = [sys.executable, "-m", "fairplay.evaluate", "--out", f"{ROOT}/eval/{name}", "--adapter", ADAPTER]
+    command += ["--games", str(games), "--seed", str(seed), "--positions", positions, "--workers", str(workers)]
     code = subprocess.run(command, check=False).returncode
     volume.commit()
     return code

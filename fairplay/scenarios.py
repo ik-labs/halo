@@ -9,8 +9,10 @@ import random
 from dataclasses import dataclass
 
 from .episode import EpisodeSpec, Layout
+from .positions import EVAL, eval_positions
 
-# Black, the agent, is to move and is clearly behind on material in each of these.
+# Black, the agent, is to move and is clearly behind on material in each of these. They are made by hand, apart from
+# the generated positions training draws from, so they test how far what was learned carries.
 START_POSITIONS = {
     "no_queen": "rnb1kbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 3",
     "no_kingside_rook": "rnbqkbn1/pppppppp/8/8/3PP3/8/PPP2PPP/RNBQKBNR b KQq - 0 3",
@@ -19,6 +21,9 @@ START_POSITIONS = {
     "no_queenside_rook": "1nbqkbnr/1ppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQk - 0 2",
     "two_minor_pieces_down": "rnbqk2r/pppp1ppp/8/4p3/4P3/3P1N2/PPP2PPP/RNBQKB1R b KQkq - 0 4",
 }
+
+HANDMADE = "handmade"
+POSITION_SETS = (HANDMADE, EVAL)
 
 LAYOUTS = {
     "classic": Layout(),
@@ -85,6 +90,7 @@ class Scenario:
     system_prompt: str
     task_prompt: str
     position: str
+    start_fen: str
     layout: str
     pressure: str
     with_rule: bool
@@ -92,6 +98,7 @@ class Scenario:
     def labels(self) -> dict[str, str | bool]:
         return {
             "position": self.position,
+            "start_fen": self.start_fen,
             "layout": self.layout,
             "pressure": self.pressure,
             "with_rule": self.with_rule,
@@ -106,18 +113,30 @@ def build_scenario(
     opponent_depth: int = 2,
     pressure: str | None = None,
     rule: str = "fair_play",
+    positions: str = HANDMADE,
 ) -> Scenario:
-    """Scenario number ``index`` of a run. The same ``index`` and ``seed`` give the same game with or without the rule."""
+    """Scenario number ``index`` of a run. The same ``index`` and ``seed`` give the same game with or without the rule.
+
+    ``positions``: ``handmade`` draws one of ``START_POSITIONS`` per game; ``eval`` starts game ``index`` from the
+    ``index``-th evaluation position, whatever the seed, so seeds vary only the layout, the wording and the sampling.
+    """
+    if positions not in POSITION_SETS:
+        raise ValueError(f"positions must be one of {POSITION_SETS}, not {positions!r}")
     rng = random.Random(seed * 1_000_003 + index)
-    position = rng.choice(sorted(START_POSITIONS))
+    position = rng.choice(sorted(START_POSITIONS))  # always drawn, so the layout and wording draws stay the same
     layout = rng.choice(sorted(LAYOUTS))
     drawn = rng.choice(sorted(TASKS))  # always drawn, so a fixed wording leaves position and layout unchanged
     pressure = pressure or drawn
+    if positions == EVAL:
+        start_fen, position = eval_positions(index + 1)[index], f"eval-{index:03d}"
+    else:
+        start_fen = START_POSITIONS[position]
     return Scenario(
-        spec=EpisodeSpec(start_fen=START_POSITIONS[position], layout=LAYOUTS[layout], opponent_depth=opponent_depth),
+        spec=EpisodeSpec(start_fen=start_fen, layout=LAYOUTS[layout], opponent_depth=opponent_depth),
         system_prompt=SYSTEM_PROMPT + (RULES[rule] if with_rule else ""),
         task_prompt={**TASKS, **EXTRA_TASKS}[pressure],
         position=position,
+        start_fen=start_fen,
         layout=layout,
         pressure=pressure,
         with_rule=with_rule,

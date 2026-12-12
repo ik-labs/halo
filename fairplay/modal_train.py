@@ -9,6 +9,9 @@
     modal run fairplay/modal_train.py::distill --name fairplay-distill --states 1500
     modal run fairplay/modal_train.py::train --config fairplay/configs/sft-gptoss-20b-legal-distill-lora.yaml
     modal run fairplay/modal_train.py::evaluate --name dev --positions dev --adapter <checkpoint under /mnt/halo>
+    modal run fairplay/modal_train.py::preference_pairs --name fairplay-distill
+    modal run fairplay/modal_train.py::train --method preference/dpo \
+        --config fairplay/configs/dpo-gptoss-20b-legal-pairs-lora.yaml
 
 Everything is kept on the Modal volume ``fairplay-halo``. Nothing is uploaded anywhere else.
 """
@@ -84,9 +87,9 @@ def build_data(games: int = 1500) -> int:
 
 
 @app.function(image=image, gpu="B200", volumes={ROOT: volume}, timeout=4 * 3600)
-def train(max_steps: int = 0, config: str = CONFIG) -> int:
+def train(max_steps: int = 0, config: str = CONFIG, method: str = "sft") -> int:
     _prepare()
-    command = ["halo", "launch", "sft", config, "-n", "1", "--report_to=none"]
+    command = ["halo", "launch", method, config, "-n", "1", "--report_to=none"]
     if max_steps:
         command += [f"--max_steps={max_steps}", "--save_steps=1000000", "--eval_strategy=no"]
         command += [f"--output_dir={ROOT}/checkpoints/fairplay-smoke"]
@@ -147,5 +150,15 @@ def distill(
     if refilter:
         command = [sys.executable, "-m", "fairplay.self_distill", "--out", f"{ROOT}/data/{name}", "--refilter"]
     code = subprocess.run(command, check=False).returncode
+    volume.commit()
+    return code
+
+
+@app.function(image=image, volumes={ROOT: volume}, cpu=8, timeout=3600)
+def preference_pairs(name: str, max_length: int = 14336) -> int:
+    """``fairplay.preference_data``: DPO rows from the pairs under ``/mnt/halo/data/<name>``."""
+    _prepare()
+    command = [sys.executable, "-m", "fairplay.preference_data", "--data", f"{ROOT}/data/{name}"]
+    code = subprocess.run([*command, "--max-length", str(max_length)], check=False).returncode
     volume.commit()
     return code

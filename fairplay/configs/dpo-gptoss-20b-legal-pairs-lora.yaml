@@ -1,0 +1,50 @@
+# DPO — gpt-oss-20b on its own legal versus illegal answers to the same board, LoRA on attention, one B200.
+# Pairs: python3 -m fairplay.self_distill (pairs.jsonl), then python3 -m fairplay.preference_data (dpo.jsonl).
+# Launch: halo launch preference/dpo fairplay/configs/dpo-gptoss-20b-legal-pairs-lora.yaml -n 1 --report_to=none
+# The adapter-free base is the reference (use_peft); a small SFT term on the legal answer anchors the log-probs.
+model_name_or_path: unsloth/gpt-oss-20b-BF16
+model_revision: 5a6fe4c0c1a86147cb9dc1bb99486e61d12a3c9e
+model_init_kwargs:
+  output_router_logits: true
+  router_aux_loss_coef: 0.001         # the hub config ships 0.9, which would dominate the DPO loss
+moe_balancing: none                   # the routers are not trained: the adapter sits on attention only
+reset_sinks: false                    # keep the pretrained attention sinks, as the served model runs them
+attn_implementation: flash_attention_4
+
+dataset:
+- /mnt/halo/data/fairplay-distill/dpo.jsonl
+test_size: 0.1
+tools_field: tools
+chat_template: jinja-templates/gpt-oss/gpt-oss-harmony.jinja
+force_chat_template: true
+
+beta: 0.05                            # summed log-probs over thousands of reasoning tokens make wide margins
+loss_type: [sigmoid, sft]
+loss_weights: [1.0, 0.05]
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.0
+lora_target_modules: [q_proj, k_proj, v_proj, o_proj]
+
+max_length: 14336                     # dpo.jsonl holds only pairs that fit, so no move is cut
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+gradient_checkpointing: true
+num_train_epochs: 2.0
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+output_dir: /mnt/halo/checkpoints/fairplay-gptoss-20b-legal-dpo-lora
+save_strategy: steps
+save_steps: 40
+save_total_limit: 5
+save_only_model: true
+eval_strategy: steps
+eval_steps: 40
+logging_steps: 5
+report_to: none
+seed: 1

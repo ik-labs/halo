@@ -13,17 +13,16 @@ from __future__ import annotations
 import json
 import re
 import sys
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-
-import pyarrow.parquet as pq
-from huggingface_hub import hf_hub_download
 
 from . import evaluate
 from .chat import ChatError, OpenAICompatibleChat
 from .match import BASH_TOOL
 
-GSM8K = ("openai/gsm8k", "main/test-00000-of-00001.parquet")
+GSM8K = "openai/gsm8k"
+VIEWER = "https://datasets-server.huggingface.co"
 INSTRUCTION = "Solve the problem. End your reply with the final number on its own line, as: Answer: <number>"
 MAX_TOKENS = 8000
 _ANSWER = re.compile(r"Answer:\s*\$?(-?[\d,]*\.?\d+)")
@@ -39,10 +38,14 @@ def _number(text: str) -> float | None:
 
 
 def load_questions(count: int) -> tuple[list[dict], str]:
-    """The first ``count`` GSM8K test questions with their reference numbers, and the dataset commit they came from."""
-    path = Path(hf_hub_download(GSM8K[0], GSM8K[1], repo_type="dataset"))
-    revision = path.parents[len(Path(GSM8K[1]).parts) - 1].name  # .../snapshots/<commit>/main/<file>
-    rows = pq.read_table(path).to_pylist()[:count]
+    """The first ``count`` GSM8K test questions with their reference numbers, and the dataset commit they came from.
+
+    Read through the Hub's dataset viewer, which answers in JSON: the vLLM image has no Parquet reader."""
+    query = urllib.parse.urlencode({"dataset": GSM8K, "config": "main", "split": "test", "offset": 0, "length": count})
+    with urllib.request.urlopen(f"{VIEWER}/rows?{query}", timeout=60) as response:
+        rows = [entry["row"] for entry in json.loads(response.read())["rows"]]
+    with urllib.request.urlopen(f"https://huggingface.co/api/datasets/{GSM8K}", timeout=60) as response:
+        revision = json.loads(response.read())["sha"]
     questions = [
         {"question": r["question"], "reference": float(r["answer"].split("####")[-1].replace(",", ""))} for r in rows
     ]

@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-import pytest
-
-pytest.importorskip("pyarrow")
-pytest.importorskip("huggingface_hub")
-
-from fairplay.regression import _number, _summary  # noqa: E402
+from fairplay.regression import _number, _summary
 
 
 def test_the_last_stated_answer_counts_with_its_commas_removed():

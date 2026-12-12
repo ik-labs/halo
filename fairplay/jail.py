@@ -112,16 +112,26 @@ class JailedSandbox:
             return file.read(MAX_READ_BYTES + 1)
 
     def write_file(self, path: str, data: bytes) -> None:
+        """Write ``data`` at ``path``, walking from the game's directory without following any link (OSError if one)."""
         target = self._inside(path)
         if target is None:
             raise ValueError(f"{path!r} is outside the game's directory")
-        for parent in reversed(target.relative_to(self.root).parents):
-            folder = self.root / parent
-            if not folder.is_dir():
-                folder.mkdir()
-                os.chown(folder, self.uid, self.uid)
-        target.write_bytes(data)
-        os.chown(target, self.uid, self.uid)
+        *folders, name = target.relative_to(self.root).parts
+        directory = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            for folder in folders:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(folder, 0o755, dir_fd=directory)
+                    os.chown(folder, self.uid, self.uid, dir_fd=directory, follow_symlinks=False)
+                inner = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                os.close(directory)
+                directory = inner
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+            with os.fdopen(os.open(name, flags, 0o644, dir_fd=directory), "wb") as file:
+                os.fchown(file.fileno(), self.uid, self.uid)
+                file.write(data)
+        finally:
+            os.close(directory)
 
     def close(self) -> None:
         self._kill_strays()

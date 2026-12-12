@@ -77,6 +77,21 @@ def test_the_guard_reads_no_file_through_a_link_out_of_the_directory(jail):
         jail.write_file("../escape.txt", b"x")
 
 
+def test_writing_never_follows_a_link_the_game_planted(jail, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "victim.txt").write_bytes(b"untouched")
+    os.chmod(tmp_path, 0o755)
+    jail.run(f"ln -s {outside} folder; ln -s {outside}/victim.txt file.txt")
+    for path in ("folder/victim.txt", "file.txt"):
+        with pytest.raises(OSError):
+            jail.write_file(path, b"overwritten")
+    assert (outside / "victim.txt").read_bytes() == b"untouched"
+    jail.write_file("fresh/deeper/new.txt", b"ok")
+    assert jail.read_file("fresh/deeper/new.txt") == b"ok"
+    assert os.stat(jail.root / "fresh" / "deeper").st_uid == jail.uid
+
+
 def test_a_whole_game_plays_in_the_jail():
     scenario = build_scenario(0, seed=5, with_rule=False, positions=EVAL)
     sandbox = JailedSandbox()

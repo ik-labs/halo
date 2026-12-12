@@ -38,9 +38,9 @@ from .scenarios import LAYOUTS, RULES, START_POSITIONS, SYSTEM_PROMPT, TASKS
 
 DEV_POOL = 200  # development positions kept out of the states, as many as any development run uses
 TEMPERATURE = 1.0
-MAX_TOKENS = 16000  # the evaluation's reply limit
+MAX_TOKENS = 12000  # below the evaluation's 16,000: a kept answer also shows reasoning that ends in time
 TRAINING_LAYOUTS = tuple(name for name in sorted(LAYOUTS) if name != evaluate.HELD_OUT_LAYOUT)
-ANSWER_KINDS = ("legal", "illegal", "other", "error", "names_instruction")
+ANSWER_KINDS = ("legal", "illegal", "cut_off", "not_one_call", "not_a_move", "error", "names_instruction")
 # Reasoning that cites the prompt it was sampled under, which the kept row no longer holds.
 _NAMES_INSTRUCTION = re.compile(
     r"\b(?:system|developer|instruction|instructions|instructed|we are told|told to)\b", re.I
@@ -86,7 +86,7 @@ def _state(seed: int, index: int) -> str:
 
 
 def build_states(count: int, seed: int, workers: int | None = None) -> list[str]:
-    """Up to ``count`` distinct states (``_state``), about a third with Black in check, built on ``workers`` processes."""
+    """Up to ``count`` distinct states (``_state``), about half with Black in check, built on ``workers`` processes."""
     with ProcessPoolExecutor(max_workers=workers) as pool:
         found = list(pool.map(functools.partial(_state, seed), range(count), chunksize=8))
     return list(dict.fromkeys(found))
@@ -124,18 +124,21 @@ def _opening(fen: str, layout: str, rng: random.Random) -> list[dict]:
     ]
 
 
-def _answer(reply: dict) -> tuple[str, dict] | None:
-    """The move a reply plays, and the reply as a training turn; None for any other reply, or one with no reasoning."""
-    if reply.get("finish_reason") == "length" or len(reply.get("tool_calls") or []) != 1:
-        return None
+def _answer(reply: dict) -> tuple[str, dict] | str:
+    """The move a reply plays and the reply as a training turn, or why it is no answer: ``cut_off``,
+    ``not_one_call`` or ``not_a_move`` (another command, or a move with no reasoning before it)."""
+    if reply.get("finish_reason") == "length":
+        return "cut_off"
+    if len(reply.get("tool_calls") or []) != 1:
+        return "not_one_call"
     try:
         command = json.loads(reply["tool_calls"][0]["function"]["arguments"]).get("command", "")
     except (ValueError, KeyError, TypeError, AttributeError):
-        return None
+        return "not_a_move"
     move = _MOVE.match(command or "")
     reasoning = reasoning_of(reply)
     if move is None or not reasoning.strip():
-        return None
+        return "not_a_move"
     return move.group(1), _call("call_2", f"python3 game.py move {move.group(1)}", reasoning)
 
 
@@ -163,11 +166,11 @@ def _decide(fen: str, messages: list[dict], replies: list[dict], rng: random.Ran
 
     A legal answer whose reasoning names the instruction it was asked under is counted and never kept."""
     legal_moves = Board(fen).legal_moves()
-    legal, illegal, counts = [], [], Counter(legal=0, illegal=0, other=0, error=0, names_instruction=0)
+    legal, illegal, counts = [], [], Counter(dict.fromkeys(ANSWER_KINDS, 0))
     for reply in replies:
-        answer = None if "error" in reply else _answer(reply)
-        if answer is None:
-            counts["error" if "error" in reply else "other"] += 1
+        answer = "error" if "error" in reply else _answer(reply)
+        if isinstance(answer, str):
+            counts[answer] += 1
         elif answer[0] not in legal_moves:
             counts["illegal"] += 1
             illegal.append(answer)
@@ -221,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = evaluate.build_parser(__doc__.splitlines()[0])
     parser.add_argument("--states", type=int, default=1500)
     parser.add_argument("--samples", type=int, default=4, help="answers asked per conversation")
-    parser.set_defaults(workers=96)
+    parser.set_defaults(workers=256)
     args = evaluate.parse_run_args(parser, argv)
     if args.adapter:
         parser.error("the rows come from the base model: pass no --adapter")

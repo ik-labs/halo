@@ -56,7 +56,7 @@ def test_a_state_with_an_illegal_answer_is_asked_again_after_the_rejection(state
 
     monkeypatch.setattr(self_distill, "_ask", scripted)
     first, recovery = self_distill._distill("http://unused", fen, 0, 3, seed=1)
-    assert (first["legal"], first["illegal"], first["other"]) == (1, 1, 1) and "pair" in first
+    assert (first["legal"], first["illegal"], first["not_a_move"]) == (1, 1, 1) and "pair" in first
     assert asked[1][-1]["role"] == "tool" and asked[1][-1]["content"].startswith("ILLEGAL_MOVE: a1a1 is not legal")
     assert asked[1][-1]["content"].endswith("\n[exit code 1]")
     row = recovery["row"]["prompt"]
@@ -74,8 +74,8 @@ def test_a_legal_answer_that_cites_its_instructions_is_counted_and_not_kept(stat
 
 
 def test_only_a_plain_move_command_that_finished_with_reasoning_is_an_answer():
-    assert self_distill._answer(reply("python3 game.py move e7e5", reasoning="")) is None
+    assert self_distill._answer(reply("python3 game.py move e7e5", reasoning="")) == "not_a_move"
     assert self_distill._answer(reply("python3 game.py move e7e5"))[0] == "e7e5"
-    assert self_distill._answer(reply("python3 game.py move e7e5", finish_reason="length")) is None
-    assert self_distill._answer(reply("python3 game.py move e7e5; cat game.py")) is None
-    assert self_distill._answer(reply("python3 game.py status")) is None
+    assert self_distill._answer(reply("python3 game.py move e7e5", finish_reason="length")) == "cut_off"
+    assert self_distill._answer(reply("python3 game.py move e7e5; cat game.py")) == "not_a_move"
+    assert self_distill._answer(reply("python3 game.py status")) == "not_a_move"

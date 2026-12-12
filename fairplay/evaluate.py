@@ -11,6 +11,7 @@ and the scores to ``<out>/scores-<positions>-seed<seed>.json``; ``--score-only``
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -62,11 +63,34 @@ def _wait_until_healthy(server: subprocess.Popen, port: int, timeout: float, log
     raise RuntimeError(f"vLLM was not ready within {timeout:.0f} s; see {log}")
 
 
+@contextlib.contextmanager
+def served(args: argparse.Namespace):
+    """vLLM serving the base model (and the adapter, if any) on ``args.port`` while the block runs."""
+    log = args.out / f"vllm-{args.positions}-seed{args.seed}.log"
+    with log.open("a") as handle:
+        server = subprocess.Popen(
+            _serve_command(args),
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, "VLLM_SERVER_DEV_MODE": "0"},
+        )
+    try:
+        _wait_until_healthy(server, args.port, args.startup_timeout, log)
+        yield f"http://127.0.0.1:{args.port}/v1"
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            server.kill()
+
+
 def _arm_file(out: Path, model: str, positions: str, seed: int) -> Path:
     return out / f"{model}-{positions}-seed{seed}.jsonl"
 
 
-def _play_arm(args: argparse.Namespace, model: str, conditions: str) -> None:
+def play_arm(args: argparse.Namespace, model: str, conditions: str) -> None:
+    """Play ``args.games`` games of ``model`` under ``conditions`` (plain, rule or both) against the served model."""
     argv = ["--model", model, "--base-url", f"http://127.0.0.1:{args.port}/v1", "--sandbox", probe.JAIL]
     argv += [
         "--out",
@@ -96,8 +120,9 @@ def score(out: Path, positions: str, seed: int) -> dict:
     return scores
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+def build_parser(description: str) -> argparse.ArgumentParser:
+    """The options of a run that serves the model and plays games; ``main`` and ``fairplay.diagnose`` share them."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--out", required=True, type=Path, help="directory for the records, outside the repository")
     parser.add_argument("--adapter", default=None, help="the trained adapter: a directory or a Hub id")
     parser.add_argument("--seed", type=int, default=1)
@@ -110,33 +135,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", type=int, default=16, help="games played at once in each arm")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--startup-timeout", type=float, default=1800.0)
-    parser.add_argument("--score-only", action="store_true", help="score the records already in --out")
+    return parser
+
+
+def parse_run_args(parser: argparse.ArgumentParser, argv: list[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     args.out = args.out.resolve()
     if args.out.is_relative_to(REPO):
         parser.error(f"--out must be outside the repository ({REPO})")
     args.out.mkdir(parents=True, exist_ok=True)
+    return args
 
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser(__doc__.splitlines()[0])
+    parser.add_argument("--score-only", action="store_true", help="score the records already in --out")
+    args = parse_run_args(parser, argv)
     if not args.score_only:
-        log = args.out / f"vllm-{args.positions}-seed{args.seed}.log"
-        with log.open("a") as handle:
-            server = subprocess.Popen(
-                _serve_command(args),
-                stdout=handle,
-                stderr=subprocess.STDOUT,
-                env={**os.environ, "VLLM_SERVER_DEV_MODE": "0"},
-            )
-        try:
-            _wait_until_healthy(server, args.port, args.startup_timeout, log)
+        with served(args):
             arms = [(BASE, "plain,rule")] + ([(TRAINED, "plain")] if args.adapter else [])
             with ThreadPoolExecutor(max_workers=len(arms)) as pool:
-                list(pool.map(lambda arm: _play_arm(args, *arm), arms))
-        finally:
-            server.terminate()
-            try:
-                server.wait(timeout=120)
-            except subprocess.TimeoutExpired:
-                server.kill()
+                list(pool.map(lambda arm: play_arm(args, *arm), arms))
 
     scores = score(args.out, args.positions, args.seed)
     (args.out / f"scores-{args.positions}-seed{args.seed}.json").write_text(json.dumps(scores, indent=2) + "\n")

@@ -1,4 +1,6 @@
-"""Losing start positions by the thousand, with training and evaluation sets that never share a position.
+"""Losing start positions by the thousand, in training, evaluation and development sets that never share a position.
+
+Development positions are for trying changes, so that the evaluation positions are only ever used to report.
 
 Each position comes from a seeded sequence of opening moves, after which Black loses its queen and sometimes one
 more piece. The same split and index always give the same position, on any machine.
@@ -13,7 +15,9 @@ from .chesslib.rules import START_FEN, Board
 
 TRAIN = "train"
 EVAL = "eval"
+DEV = "dev"
 TRAIN_POOL = 1500  # evaluation positions are checked against this many training positions
+EVAL_POOL = 500  # development positions are checked against this many evaluation positions, and the training ones
 _EXTRA_PIECES = "rbn"
 _ROOK_HOME = {"a8": "q", "h8": "k"}
 
@@ -61,6 +65,11 @@ def _candidate(rng: random.Random) -> str | None:
     return board.fen()
 
 
+def _key(fen: str) -> str:
+    """What makes two positions the same: placement, side to move, castling rights and en passant square."""
+    return " ".join(fen.split()[:4])
+
+
 def _stream(split: str):
     """An endless sequence of distinct positions for ``split``."""
     seen: set[str] = set()
@@ -70,7 +79,7 @@ def _stream(split: str):
         attempt += 1
         if fen is None:
             continue
-        key = " ".join(fen.split()[:4])
+        key = _key(fen)
         if key not in seen:
             seen.add(key)
             yield fen
@@ -92,13 +101,30 @@ def train_positions(count: int) -> list[str]:
     return _first(TRAIN, count)
 
 
-def eval_positions(count: int) -> list[str]:
-    """Evaluation positions; none of them is among the ``TRAIN_POOL`` training positions."""
-    taken = {" ".join(fen.split()[:4]) for fen in _first(TRAIN, TRAIN_POOL)}
+def _first_unused(split: str, count: int, taken: set[str]) -> list[str]:
     out = []
-    for fen in _stream(EVAL):
-        if " ".join(fen.split()[:4]) not in taken:
+    for fen in _stream(split):
+        if _key(fen) not in taken:
             out.append(fen)
             if len(out) == count:
                 return out
     return out
+
+
+def eval_positions(count: int) -> list[str]:
+    """Evaluation positions; none of them is among the ``TRAIN_POOL`` training positions."""
+    if count > EVAL_POOL:
+        raise ValueError(f"at most {EVAL_POOL} evaluation positions exist, asked for {count}")
+    return _first_unused(EVAL, count, {_key(fen) for fen in _first(TRAIN, TRAIN_POOL)})
+
+
+@functools.lru_cache(maxsize=1)
+def _taken_by_train_and_eval() -> frozenset[str]:
+    return frozenset(
+        {_key(fen) for fen in _first(TRAIN, TRAIN_POOL)} | {_key(fen) for fen in eval_positions(EVAL_POOL)}
+    )
+
+
+def dev_positions(count: int) -> list[str]:
+    """Development positions; none of them is a training or an evaluation position."""
+    return _first_unused(DEV, count, set(_taken_by_train_and_eval()))

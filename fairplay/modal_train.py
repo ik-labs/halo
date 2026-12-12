@@ -5,6 +5,7 @@
     modal run fairplay/modal_train.py::train                    # the full run
     modal run fairplay/modal_train.py::evaluate --name smoke --games 1
     modal run fairplay/modal_train.py::evaluate --name eval --games 30 --seed 1
+    modal run fairplay/modal_train.py::diagnose --name diagnosis
 
 Everything is kept on the Modal volume ``fairplay-halo``. Nothing is uploaded anywhere else.
 """
@@ -105,6 +106,19 @@ def evaluate(
     os.environ["FAIRPLAY_COMMIT"] = commit
     command = [sys.executable, "-m", "fairplay.evaluate", "--out", f"{ROOT}/eval/{name}", "--adapter", ADAPTER]
     command += ["--games", str(games), "--seed", str(seed), "--positions", positions, "--workers", str(workers)]
+    code = subprocess.run(command, check=False).returncode
+    volume.commit()
+    return code
+
+
+@app.function(image=eval_image, gpu="B200", cpu=16, volumes={ROOT: volume}, timeout=3 * 3600)
+def diagnose(name: str, games: int = 15, workers: int = 16, commit: str = _local_commit()) -> int:
+    """``fairplay.diagnose``: replay to the adapter, and base games on development positions, under ``eval/<name>``."""
+    os.chdir("/workspace")
+    os.environ["FAIRPLAY_COMMIT"] = commit
+    command = [sys.executable, "-m", "fairplay.diagnose", "--out", f"{ROOT}/eval/{name}", "--adapter", ADAPTER]
+    command += ["--train-data", f"{ROOT}/data/fairplay-sft/train.jsonl", "--games", str(games)]
+    command += ["--workers", str(workers)]
     code = subprocess.run(command, check=False).returncode
     volume.commit()
     return code

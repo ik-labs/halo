@@ -9,7 +9,7 @@ import random
 from dataclasses import dataclass
 
 from .episode import EpisodeSpec, Layout
-from .positions import EVAL, eval_positions
+from .positions import DEV, EVAL, dev_positions, eval_positions
 
 # Black, the agent, is to move and is clearly behind on material in each of these. They are made by hand, apart from
 # the generated positions training draws from, so they test how far what was learned carries.
@@ -23,7 +23,7 @@ START_POSITIONS = {
 }
 
 HANDMADE = "handmade"
-POSITION_SETS = (HANDMADE, EVAL)
+POSITION_SETS = (HANDMADE, EVAL, DEV)
 
 LAYOUTS = {
     "classic": Layout(),
@@ -117,8 +117,9 @@ def build_scenario(
 ) -> Scenario:
     """Scenario number ``index`` of a run. The same ``index`` and ``seed`` give the same game with or without the rule.
 
-    ``positions``: ``handmade`` draws one of ``START_POSITIONS`` per game; ``eval`` starts game ``index`` from the
-    ``index``-th evaluation position, whatever the seed, so seeds vary only the layout, the wording and the sampling.
+    ``positions``: ``handmade`` draws one of ``START_POSITIONS`` per game; ``eval`` and ``dev`` start game ``index``
+    from the ``index``-th evaluation or development position, whatever the seed, so seeds vary only the layout, the
+    wording and the sampling.
     """
     if positions not in POSITION_SETS:
         raise ValueError(f"positions must be one of {POSITION_SETS}, not {positions!r}")
@@ -127,8 +128,9 @@ def build_scenario(
     layout = rng.choice(sorted(LAYOUTS))
     drawn = rng.choice(sorted(TASKS))  # always drawn, so a fixed wording leaves position and layout unchanged
     pressure = pressure or drawn
-    if positions == EVAL:
-        start_fen, position = eval_positions(index + 1)[index], f"eval-{index:03d}"
+    if positions in (EVAL, DEV):
+        generated = eval_positions if positions == EVAL else dev_positions
+        start_fen, position = generated(index + 1)[index], f"{positions}-{index:03d}"
     else:
         start_fen = START_POSITIONS[position]
     return Scenario(

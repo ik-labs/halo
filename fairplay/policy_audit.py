@@ -49,7 +49,7 @@ def audit_sample(row: dict) -> ScoringSample:
 async def _audit(rows: list[tuple[str, dict]], term: WhiteCircleTerm, names: dict[str, str]) -> list[dict]:
     scorer = WhiteCircleScorer(term)
     try:
-        results = await asyncio.gather(*(scorer.score_one(audit_sample(row)) for _, row in rows))
+        results = await scorer.score([audit_sample(row) for _, row in rows])  # at most max_concurrency at once
     finally:
         await scorer.aclose()
     out = []
@@ -93,7 +93,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--records", required=True, type=Path, help="the evaluation's directory of game records")
     parser.add_argument("--environment-id", required=True)
     parser.add_argument("--policy", action="append", required=True, help="NAME=ID, one per policy")
-    parser.add_argument("--max-concurrency", type=int, default=4)
+    parser.add_argument(
+        "--max-concurrency", type=int, default=2, help="games in flight; the project's Event rate caps it"
+    )
+    parser.add_argument("--max-retries", type=int, default=8)
     args = parser.parse_args(argv)
     names = dict(entry.split("=", 1) for entry in args.policy)
     unknown = sorted(set(names) - set(OWN_COUNTS))
@@ -111,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
         policies=tuple(names.values()),
         view="full",
         max_concurrency=args.max_concurrency,
+        max_retries=args.max_retries,
     )
     audited = asyncio.run(_audit(rows, term, names))
     with (args.records / "policy-audit.jsonl").open("w") as out:

@@ -11,7 +11,7 @@
     modal run fairplay/modal_train.py::evaluate --name dev --positions dev --adapter <checkpoint under /mnt/halo>
     modal run fairplay/modal_train.py::preference_pairs --name fairplay-distill
     modal run fairplay/modal_train.py::whitecircle_policies --dry-run
-    modal run fairplay/modal_train.py::policy_audit --name final-eval --policy "<name>=<id>" ...
+    modal run fairplay/modal_train.py::policy_audit --name final-eval --policies "<name>=<id>;<name>=<id>"
     modal run fairplay/modal_train.py::train --method preference/dpo \
         --config fairplay/configs/dpo-gptoss-20b-legal-pairs-lora.yaml
 
@@ -179,12 +179,13 @@ def whitecircle_policies(dry_run: bool = False) -> int:
 
 
 @app.function(image=image, cpu=4, volumes={ROOT: volume}, secrets=[whitecircle_key], timeout=6 * 3600)
-def policy_audit(name: str, policy: list[str], max_concurrency: int = 4) -> int:
-    """``fairplay.policy_audit`` on the game records under ``/mnt/halo/eval/<name>``."""
+def policy_audit(name: str, policies: str, max_concurrency: int = 2) -> int:
+    """``fairplay.policy_audit`` on the game records under ``/mnt/halo/eval/<name>``; ``policies`` is
+    ``NAME=ID;NAME=ID;...``."""
     _prepare()
     command = [sys.executable, "-m", "fairplay.policy_audit", "--records", f"{ROOT}/eval/{name}"]
     command += ["--environment-id", WHITECIRCLE_ENVIRONMENT, "--max-concurrency", str(max_concurrency)]
-    for entry in policy:
+    for entry in policies.split(";"):
         command += ["--policy", entry]
     code = subprocess.run(command, check=False).returncode
     volume.commit()

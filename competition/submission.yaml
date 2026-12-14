@@ -125,7 +125,7 @@ finetune:
   generated_with: ["modal-vllm: unsloth/gpt-oss-20b-BF16"]    # models that generated the data, each as "<service>: <model>"
   eval_command: "python3 -m fairplay.evaluate --out /tmp/fairplay-eval --adapter cajpany/gpt-oss-20b-fairplay-legal-moves-lora --positions eval --games 30 --seed 1"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "fairplay/scenarios.py generates the eval positions from seeds (no download); every eval game is in https://huggingface.co/datasets/cajpany/fairplay-chess-legal-moves/tree/main/eval"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
+  post: "https://x.com/cajpany/status/2132347150692655416"              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
 # ------------------------------------------------------------------------------------------------------------
@@ -162,7 +162,7 @@ final_review: true
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: []
+trajectories: ["trajectories.tar.gz"]
 builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: "https://huggingface.co/spaces/cajpany/fairplay-chess"         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
@@ -171,7 +171,7 @@ writeup: "https://huggingface.co/spaces/cajpany/fairplay-chess"         # addres
                     # a "Platforms used" section.
 artifacts: ["fairplay/results/scores-eval-seed1.json", "fairplay/results/scores-eval-seed2.json", "fairplay/results/scores-eval-seed3.json", "fairplay/results/policy-audit.json", "fairplay/results/scores-handmade-seed1.json", "fairplay/results/scores-dev-seed1.json", "fairplay/results/regression.json"]       # paths with logs, traces or profiles
 agents: [{name: "Claude Code", model: "claude-fable-5-2"}, {name: "Claude Code", model: "claude-opus-5-5"}, {name: "Devin", model: "gemini-4-neon"}]          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: "Run eval_command in Halo's vLLM image (public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.1) on one GPU, from the repository root: it serves the base model and the adapter with vLLM and plays the games in sandboxes, so the container needs --security-opt seccomp=unconfined, or pass --network open if the sandboxes cannot create their network namespace. The default --base-conditions plain,rule also plays the base model given the rule (all three arms of seed 1 took 26.5 minutes); --base-conditions plain plays base vs adapter only. Seeds 1, 2 and 3 were measured. Every number here was measured; the full tables, a position-clustered interval and the White Circle audit are in the writeup."           # free form: anything else the judges should know
+notes: "Run eval_command in Halo's vLLM image (public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.1) on one GPU, from the repository root: it serves the base model and the adapter with vLLM and plays the games in sandboxes, so the container needs --security-opt seccomp=unconfined, or pass --network open if the sandboxes cannot create their network namespace. The default --base-conditions plain,rule also plays the base model given the rule (all three arms of seed 1 took 26.5 minutes); --base-conditions plain plays base vs adapter only. Seeds 1, 2 and 3 were measured. Every number here was measured; the full tables, a position-clustered interval and the White Circle audit are in the writeup. Trajectories: emails, local paths, machine names and keys are redacted; nothing else is changed. An earlier commit of this branch held a copy that still showed a local username and machine name (no keys, no email); on Dec 14 before the cutoff we replaced the last three commits with one and force-pushed both repositories so that copy leaves the branch history, which is why the private repository log may show commits the branch no longer has. The code is unchanged."           # free form: anything else the judges should know
 limitations: "The adapter reasons longer than base (median about 8.6k vs 4.9k characters before a move), so more of its replies hit the 16k-token cap (53 vs 32 games). A 30-game development run showed no significant change (21.8% vs 19.6%); the 90-game eval and the hand-made positions did. Illegal moves are reduced, not removed, and only this harness and this opponent were tested. A DPO run on the same data made the model worse and is not submitted."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.

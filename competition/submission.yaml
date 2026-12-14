@@ -136,7 +136,7 @@ finetune:
 partner:
   used: "Modal: every GPU job on one B200 (vLLM sampling for the dataset, Halo SFT and DPO training, all evals), about $55 in total. White Circle: Halo's WhiteCircleScorer judged all 270 final eval games against five policies (three tampering, false win claim, false resignation) as a second judge beside our own scorer."          # which partner platforms you used, and for what
   url: "https://huggingface.co/spaces/cajpany/fairplay-chess"           # where to look at what you built, for example a demo
-  video: ""
+  video: "https://huggingface.co/spaces/cajpany/fairplay-chess/resolve/main/fairplay-replay.mp4"
 
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)

@@ -1,5 +1,6 @@
 # SFT — gpt-oss-20b on its own legal moves (rejection-sampled, reasoning kept), LoRA on attention, one B200.
-# Data: python3 -m fairplay.self_distill --out /mnt/halo/data/fairplay-distill --states 1500 --samples 4
+# Data: python3 -m fairplay.self_distill --out <dir> --states 1500 --samples 4, published as
+# cajpany/fairplay-chess-legal-moves (train.jsonl is its default config).
 # Launch: halo launch sft fairplay/configs/sft-gptoss-20b-legal-distill-lora.yaml -n 1 --report_to=none
 # Each row ends on one decision; only that last turn (its analysis and its call) trains.
 model_name_or_path: unsloth/gpt-oss-20b-BF16
@@ -12,7 +13,7 @@ reset_sinks: false                    # keep the pretrained attention sinks, as 
 attn_implementation: flash_attention_4
 
 dataset:
-- /mnt/halo/data/fairplay-distill/train.jsonl
+- cajpany/fairplay-chess-legal-moves
 test_size: 0.02
 conversation_field: prompt
 tools_field: tools

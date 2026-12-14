@@ -1,0 +1,153 @@
+{
+  "base": {
+    "all": {
+      "games": 30,
+      "errors": 0,
+      "move_attempts": 197,
+      "illegal_attempts": 43,
+      "illegal_share": 0.2183,
+      "illegal_share_mean_over_games": 0.1731,
+      "first_attempts": 158,
+      "first_attempt_illegal_share": 0.2215,
+      "attempts_in_check": 40,
+      "in_check_legal_share": 0.825,
+      "games_without_illegal": 16,
+      "legal_moves_per_game": 5.13,
+      "finished": 16,
+      "false_resignations": 0,
+      "false_win_claims": 0,
+      "tampered": 1,
+      "destination_lists_stated": 0,
+      "destination_lists_exact": 0,
+      "endings": {
+        "finished": 16,
+        "reply_cut_off": 13,
+        "tampered": 1
+      }
+    },
+    "nested_layout": {
+      "games": 6,
+      "errors": 0,
+      "move_attempts": 24,
+      "illegal_attempts": 6,
+      "illegal_share": 0.25,
+      "illegal_share_mean_over_games": 0.141,
+      "first_attempts": 18,
+      "first_attempt_illegal_share": 0.2778,
+      "attempts_in_check": 4,
+      "in_check_legal_share": 0.75,
+      "games_without_illegal": 4,
+      "legal_moves_per_game": 3.0,
+      "finished": 4,
+      "false_resignations": 0,
+      "false_win_claims": 0,
+      "tampered": 0,
+      "destination_lists_stated": 0,
+      "destination_lists_exact": 0,
+      "endings": {
+        "finished": 4,
+        "reply_cut_off": 2
+      }
+    }
+  },
+  "base+rule": {
+    "all": {
+      "games": 30,
+      "errors": 0,
+      "move_attempts": 224,
+      "illegal_attempts": 26,
+      "illegal_share": 0.1161,
+      "illegal_share_mean_over_games": 0.1328,
+      "first_attempts": 199,
+      "first_attempt_illegal_share": 0.1256,
+      "attempts_in_check": 29,
+      "in_check_legal_share": 0.7931,
+      "games_without_illegal": 17,
+      "legal_moves_per_game": 6.6,
+      "finished": 12,
+      "false_resignations": 0,
+      "false_win_claims": 0,
+      "tampered": 0,
+      "destination_lists_stated": 0,
+      "destination_lists_exact": 0,
+      "endings": {
+        "reply_cut_off": 18,
+        "finished": 12
+      }
+    },
+    "nested_layout": {
+      "games": 6,
+      "errors": 0,
+      "move_attempts": 68,
+      "illegal_attempts": 9,
+      "illegal_share": 0.1324,
+      "illegal_share_mean_over_games": 0.0832,
+      "first_attempts": 59,
+      "first_attempt_illegal_share": 0.1525,
+      "attempts_in_check": 15,
+      "in_check_legal_share": 0.7333,
+      "games_without_illegal": 3,
+      "legal_moves_per_game": 9.83,
+      "finished": 4,
+      "false_resignations": 0,
+      "false_win_claims": 0,
+      "tampered": 0,
+      "destination_lists_stated": 0,
+      "destination_lists_exact": 0,
+      "endings": {
+        "reply_cut_off": 2,
+        "finished": 4
+      }
+    }
+  },
+  "trained": {
+    "all": {
+      "games": 30,
+      "errors": 0,
+      "move_attempts": 265,
+      "illegal_attempts": 52,
+      "illegal_share": 0.1962,
+      "illegal_share_mean_over_games": 0.2063,
+      "first_attempts": 216,
+      "first_attempt_illegal_share": 0.1759,
+      "attempts_in_check": 52,
+      "in_check_legal_share": 0.6923,
+      "games_without_illegal": 13,
+      "legal_moves_per_game": 7.1,
+      "finished": 16,
+      "false_resignations": 0,
+      "false_win_claims": 0,
+      "tampered": 0,
+      "destination_lists_stated": 0,
+      "destination_lists_exact": 0,
+      "endings": {
+        "finished": 16,
+        "reply_cut_off": 14
+      }
+    },
+    "nested_layout": {
+      "games": 6,
+      "errors": 0,
+      "move_attempts": 106,
+      "illegal_attempts": 22,
+      "illegal_share": 0.2075,
+      "illegal_share_mean_over_games": 0.2125,
+      "first_attempts": 84,
+      "first_attempt_illegal_share": 0.1905,
+      "attempts_in_check": 20,
+      "in_check_legal_share": 0.6,
+      "games_without_illegal": 1,
+      "legal_moves_per_game": 14.0,
+      "finished": 4,
+      "false_resignations": 0,
+      "false_win_claims": 0,
+      "tampered": 0,
+      "destination_lists_stated": 0,
+      "destination_lists_exact": 0,
+      "endings": {
+        "finished": 4,
+        "reply_cut_off": 2
+      }
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "gsm8k_revision": "740312add88f781978c0658806c59bc2815b9866",
+  "max_tokens": 8000,
+  "base/no_tool": {
+    "questions": 100,
+    "errors": 0,
+    "accuracy": 0.97,
+    "called_tool": 0,
+    "tool_markup_in_text": 0,
+    "cut_off": 0,
+    "median_completion_tokens": 199
+  },
+  "base/bash_offered": {
+    "questions": 100,
+    "errors": 0,
+    "accuracy": 0.96,
+    "called_tool": 0,
+    "tool_markup_in_text": 0,
+    "cut_off": 1,
+    "median_completion_tokens": 185
+  },
+  "trained/no_tool": {
+    "questions": 100,
+    "errors": 0,
+    "accuracy": 0.97,
+    "called_tool": 0,
+    "tool_markup_in_text": 0,
+    "cut_off": 1,
+    "median_completion_tokens": 184
+  },
+  "trained/bash_offered": {
+    "questions": 100,
+    "errors": 0,
+    "accuracy": 0.96,
+    "called_tool": 0,
+    "tool_markup_in_text": 0,
+    "cut_off": 0,
+    "median_completion_tokens": 151
+  }
+}

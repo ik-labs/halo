@@ -40,7 +40,7 @@ python3 -m fairplay.evaluate --out /tmp/fairplay-eval --adapter cajpany/gpt-oss-
 ```
 
 Halo's vLLM image (`public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.1`), 1 GPU, measured on a B200: 27 minutes
-for seed 1 with all three arms. Training: `halo launch sft fairplay/configs/sft-gptoss-20b-legal-distill-lora.yaml -n 1 --report_to=none`.
+for seed 1 with all three arms; the container flags the game sandboxes need are in the manifest's `notes`. Training: `halo launch sft fairplay/configs/sft-gptoss-20b-legal-distill-lora.yaml -n 1 --report_to=none`.
 
 ## What it builds on
 
@@ -48,7 +48,8 @@ Nothing beyond Halo itself, the base model `unsloth/gpt-oss-20b-BF16` and the pu
 
 ## Limits
 
-The adapter reasons longer than base, so more replies hit the 16k-token cap (53 vs 32 games). The 30-game
+More games end on a reply over the 16k-token cap (53 vs 32): mostly because the adapter resigns less and plays more
+turns, and it also reasons longer than base. The 30-game
 development run showed no significant change; the 90-game eval and the hand-made positions did. Illegal moves are
 reduced, not removed, and only this harness and opponent were tested. A DPO run on the same data made the model
 worse and is not submitted.
